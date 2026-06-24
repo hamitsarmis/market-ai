@@ -1,0 +1,20 @@
+# Confirmation policy — MACHINE-READABLE parameter values.
+#
+# This file is the single source of truth for the VALUES that code reads (both the
+# live orchestrator and the backtest harness load it via
+# intelligence.config.load_policy). The human-readable rationale and the meaning of
+# each parameter live in confirmation-policy.md; the FSM *structure* is fixed in
+# CONTRACT §5. Keep this in sync with the md table — the md documents, this decides.
+
+# Trigger (ANALYZED -> PENDING_CONFIRMATION)
+min_confidence: 0.6
+tradable_event_types: [macro_regime, exploit, depeg, regulation]  # 'listing' EXCLUDED
+
+# Confirmation window
+window_seconds: 180          # tune between 2-5 min
+
+# Confirmation criteria
+pre_news_lookback_seconds: 300   # reference range for the breakout
+breakout_buffer_bps: 5           # breakout noise buffer (basis points)
+momentum_lookback_seconds: 60    # momentum window
+volume_mult: 1.5                 # volume must be >= this x recent average

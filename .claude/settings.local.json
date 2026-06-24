@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 -m venv .venv)",
+      "Bash(.venv/bin/python -m pip install -q --upgrade pip)",
+      "Bash(.venv/bin/pip install *)",
+      "Bash(echo \"INSTALL_DONE rc=$?\")",
+      "Bash(.venv/bin/python -c ' *)",
+      "Bash(.venv/bin/python -m pytest -q)",
+      "Bash(.venv/bin/python *)"
+    ]
+  },
+  "skillOverrides": {
+    "humanizer": "name-only"
+  }
+}

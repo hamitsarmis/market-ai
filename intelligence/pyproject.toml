@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "intelligence"
+version = "0.1.0"
+description = "Market AI — news interpretation, pgvector analog enrichment, and backtest harness (pure library)."
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.6",
+    "anthropic>=0.39",
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Postgres + pgvector access for enrichment.enrich() / backtest.seed_store().
+# The library takes the connection as a parameter; these are only needed when a
+# caller actually wires a live DB (backend-core normally owns the connection).
+db = ["pgvector>=0.2", "psycopg[binary]>=3.1"]
+# Real embedding backends (the default is a dependency-free deterministic stub).
+bge = ["sentence-transformers>=2.7"]
+voyage = ["voyageai>=0.2"]
+dev = ["pytest>=8.0", "pytest-cov>=5.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/intelligence"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
