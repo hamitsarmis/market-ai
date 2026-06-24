@@ -34,6 +34,31 @@ pip install -e ".[dev]"
 pytest
 ```
 
+## Fetch real data (datafeeds)
+
+Batch/historical fetchers that emit the CSV schemas below — distinct from
+backend-core's live websocket adapters.
+
+```bash
+# aligned pair: news + the klines that cover it (padded for the 4h horizon)
+python -m intelligence.datafeeds dataset --symbols BTCUSDT,ETHUSDT --pages 5 --out-dir ./data
+
+# or each feed on its own
+python -m intelligence.datafeeds klines --symbols BTCUSDT,ETHUSDT --interval 1m \
+    --start 2026-06-01 --end 2026-06-08 --out klines.csv
+python -m intelligence.datafeeds news --pages 5 --out news.csv
+```
+
+- **Binance** klines via `GET /api/v3/klines` (free, no auth; pass
+  `--base-url https://api.binance.us` to switch region).
+- **Tree of Alpha** news via `GET /api/history` (public). One page ≈ 1000 items ≈
+  ~2 days; `--pages` walks further back via the `before` cursor. Symbol hints are
+  derived from each item's `suggestions`.
+
+> With klines for only BTCUSDT/ETHUSDT, news the interpreter maps to other symbols
+> shows up as `skipped(no price)` — fetch more symbols, or rely on macro news being
+> mapped to BTC/ETH.
+
 ## Run the backtest
 
 Offline demo (no API key, no data — synthetic planted edge, validates the pipeline):

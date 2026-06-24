@@ -7,7 +7,14 @@
       "Bash(echo \"INSTALL_DONE rc=$?\")",
       "Bash(.venv/bin/python -c ' *)",
       "Bash(.venv/bin/python -m pytest -q)",
-      "Bash(.venv/bin/python *)"
+      "Bash(.venv/bin/python *)",
+      "Bash(curl -s --max-time 12 \"https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=2\" -w \"\\\\nHTTP %{http_code}\\\\n\")",
+      "Bash(curl -s --max-time 12 \"https://api.binance.us/api/v3/klines?symbol=BTCUSDT&interval=1m&limit=1\" -w \"\\\\nHTTP %{http_code}\\\\n\")",
+      "Bash(curl -s --max-time 12 \"https://api.binance.com/api/v3/time\" -w \"\\\\nHTTP %{http_code}\\\\n\")",
+      "Bash(curl -s --max-time 15 \"https://news.treeofalpha.com/api/history?limit=1000\")",
+      "Bash(git -C /home/kali/market-ai add -A)",
+      "Bash(git -C /home/kali/market-ai commit -q -F -)",
+      "Bash(git -C /home/kali/market-ai log --oneline)"
     ]
   },
   "skillOverrides": {
