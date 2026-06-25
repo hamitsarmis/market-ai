@@ -78,7 +78,45 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--limit", type=int, help="cap interpreted news items (cost control for real runs)"
     )
+    p.add_argument(
+        "--cache",
+        help="JSON file caching interpretations by news id, so re-runs (more symbols, "
+        "policy tweaks) don't re-pay for the LLM",
+    )
     return p
+
+
+def _caching_interpret_fn(model: str, cache_path: str):
+    """Wrap the real interpreter with a JSON cache keyed by news id. Lets you re-run
+    the same news window (different klines/policy) without re-paying for the LLM."""
+    import json
+    import os
+
+    from intelligence.contracts import InterpretedSignal
+    from intelligence.interpreter import interpret
+
+    cache: dict = {}
+    if os.path.exists(cache_path):
+        with open(cache_path) as f:
+            cache = json.load(f)
+    counter = {"new": 0}
+
+    def save() -> None:
+        with open(cache_path, "w") as f:
+            json.dump(cache, f)
+
+    def fn(news):
+        hit = cache.get(news.id)
+        if hit is not None:
+            return InterpretedSignal(**hit)
+        signal = interpret(news, model=model)
+        cache[news.id] = signal.model_dump()
+        counter["new"] += 1
+        if counter["new"] % 50 == 0:  # periodic save so a crash doesn't lose work
+            save()
+        return signal
+
+    return fn, save, len(cache)
 
 
 def main(argv=None) -> int:
@@ -105,6 +143,11 @@ def main(argv=None) -> int:
         news = list(news)[: args.limit]
         dataset_ref += f" (limit {args.limit})"
 
+    cache_save = None
+    if interpret_fn is None and args.cache:
+        interpret_fn, cache_save, n_cached = _caching_interpret_fn(args.model, args.cache)
+        print(f"interpretation cache {args.cache}: {n_cached} cached at start")
+
     policy = load_policy(args.policy)
     result = run_backtest_full(
         news,
@@ -112,6 +155,8 @@ def main(argv=None) -> int:
         params={"policy": policy, "model": args.model, "primary_horizon": args.primary_horizon},
         interpret_fn=interpret_fn,
     )
+    if cache_save is not None:
+        cache_save()
     run, report = build_run(
         result,
         model=args.model,
