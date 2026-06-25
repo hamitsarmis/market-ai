@@ -22,6 +22,25 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 Both Postgres and the backend bind to `127.0.0.1` only. Ingestion stays **off**
 unless `ENABLE_INGESTION=true` *and* `ANTHROPIC_API_KEY` is set.
 
+## Validate the live interpreter (one cheap call)
+
+After putting a key in `.env`, sanity-check it with a single Haiku call before
+turning the full polling loop on — this is where a first-real-call interpreter bug
+would surface:
+
+```bash
+# from the repo root, so .env is found
+backend-core/.venv/bin/python -m backend.ingest_once --headline "Fed delivers surprise 50bp cut"
+backend-core/.venv/bin/python -m backend.ingest_once --latest          # newest Tree News item
+# in the container:
+docker compose run --rm backend python -m backend.ingest_once --latest
+```
+
+It prints the flat `InterpretedSignal`, the trigger decision, and (with `--confirm`)
+a live price-confirmation check. The full loop (`ENABLE_INGESTION=true`) wires the
+same interpreter — built from `settings.anthropic_api_key` so a `.env`-only key works
+— into news → FSM → confirmation → persist → WS broadcast.
+
 ## Layout
 
 ```

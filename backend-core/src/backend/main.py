@@ -29,30 +29,13 @@ async def _start_ingestion(app: FastAPI, settings: Settings) -> None:
     if not settings.anthropic_api_key:
         logger.warning("ENABLE_INGESTION set but ANTHROPIC_API_KEY missing; ingestion disabled")
         return
-    from intelligence.config import load_policy
-    from intelligence.embeddings import get_embedder
-    from intelligence.interpreter import interpret
-
     from .adapters.news import make_news_source
-    from .adapters.price import make_price_feed
-    from .analog import AnalogEnricher
-    from .fsm.backfill import OutcomeBackfiller
-    from .fsm.orchestrator import Orchestrator
+    from .live import build_backfiller, build_orchestrator
 
-    policy = load_policy(settings.policy_path)
-    price_feed = make_price_feed(settings)
-    embedder = get_embedder(settings.embedding_backend, dim=settings.embedding_dim)
-
-    orchestrator = Orchestrator(
-        app.state.repo,
-        price_feed,
-        policy,
-        interpret_fn=lambda news: interpret(news, model=settings.live_model),
-        analog_fn=AnalogEnricher(app.state.repo, embedder).enrich,
-        broadcaster=app.state.manager.publish,
-        poll_interval=settings.news_poll_interval_s,
+    orchestrator = build_orchestrator(
+        settings, app.state.repo, broadcaster=app.state.manager.publish
     )
-    backfiller = OutcomeBackfiller(app.state.repo, price_feed, embedder)
+    backfiller = build_backfiller(settings, app.state.repo)
 
     app.state.orchestrator = orchestrator
     app.state.ingest_task = asyncio.create_task(orchestrator.run(make_news_source(settings)))
