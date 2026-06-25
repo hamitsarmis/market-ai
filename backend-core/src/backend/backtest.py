@@ -1,0 +1,120 @@
+"""Run an intelligence backtest and persist it so the API/UI surface it (CONTRACT §9).
+
+The backtest logic lives in `intelligence`; this thin command runs it and stores the
+run + report in Postgres (backend owns persistence). Runnable inside the backend
+image, exactly as the spec wants:
+
+    docker compose run --rm backend python -m backend.backtest --synthetic
+    docker compose run --rm backend python -m backend.backtest --news n.csv --price k.csv
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from datetime import datetime, timezone
+
+from intelligence.backtest import BacktestResult, format_result, run_backtest_full
+from intelligence.config import DEFAULT_BACKTEST_MODEL, PolicyConfig, load_policy
+from intelligence.contracts import BacktestReport, BacktestRun
+
+from .db.base import dispose_engine
+from .db.repositories import Repository, SqlAlchemyRepository
+
+
+def build_run(
+    result: BacktestResult,
+    *,
+    model: str,
+    primary_horizon: str,
+    policy: PolicyConfig,
+    dataset_ref: str,
+) -> tuple[BacktestRun, BacktestReport]:
+    """The persisted report is the raw-bias one (the headline edge measure); the
+    confirmed-strategy summary and pipeline counts ride along in `params`."""
+    report = result.raw_report
+    run = BacktestRun(
+        id=report.run_id,
+        created_at=datetime.now(timezone.utc),
+        dataset_ref=dataset_ref,
+        params={
+            "strategy": "raw_bias",
+            "model": model,
+            "primary_horizon": primary_horizon,
+            "policy": policy.model_dump(),
+            "counts": {
+                "events": result.n_events,
+                "triggered": result.n_triggered,
+                "confirmed": result.n_confirmed,
+                "skipped_no_price": result.n_skipped_no_price,
+            },
+            "confirmed_overall": result.confirmed_report.overall.model_dump(),
+        },
+    )
+    return run, report
+
+
+async def _persist_and_dispose(repo: Repository, run: BacktestRun, report: BacktestReport) -> None:
+    try:
+        await repo.save_backtest(run, report)
+    finally:
+        await dispose_engine()
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="python -m backend.backtest", description="Run a backtest and persist it."
+    )
+    p.add_argument("--news", help="news CSV (real run)")
+    p.add_argument("--price", help="klines CSV (real run)")
+    p.add_argument("--policy", help="confirmation-policy.yaml (default: auto-locate)")
+    p.add_argument("--model", default=DEFAULT_BACKTEST_MODEL)
+    p.add_argument("--primary-horizon", default="1h", choices=["5m", "15m", "1h", "4h"])
+    p.add_argument("--synthetic", action="store_true", help="offline planted-edge demo")
+    p.add_argument("--n-events", type=int, default=24)
+    p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--dataset-ref", help="label stored with the run")
+    return p
+
+
+def main(argv=None) -> int:
+    args = _build_parser().parse_args(argv)
+
+    interpret_fn = None
+    if args.synthetic:
+        from intelligence.synthetic import make_synthetic_dataset, synthetic_interpret_fn
+
+        news, store, _ = make_synthetic_dataset(n_events=args.n_events, seed=args.seed)
+        interpret_fn = synthetic_interpret_fn
+        dataset_ref = args.dataset_ref or f"synthetic:n={args.n_events},seed={args.seed}"
+    else:
+        if not args.news or not args.price:
+            print("error: --news and --price are required (or --synthetic)", file=sys.stderr)
+            return 2
+        news, store = args.news, args.price
+        dataset_ref = args.dataset_ref or f"{args.news} + {args.price}"
+
+    policy = load_policy(args.policy)
+    result = run_backtest_full(
+        news,
+        store,
+        params={"policy": policy, "model": args.model, "primary_horizon": args.primary_horizon},
+        interpret_fn=interpret_fn,
+    )
+    run, report = build_run(
+        result,
+        model=args.model,
+        primary_horizon=args.primary_horizon,
+        policy=policy,
+        dataset_ref=dataset_ref,
+    )
+
+    asyncio.run(_persist_and_dispose(SqlAlchemyRepository(), run, report))
+    print(format_result(result))
+    print(f"\nstored backtest run {run.id}  ({dataset_ref})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

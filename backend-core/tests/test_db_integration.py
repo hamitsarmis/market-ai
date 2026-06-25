@@ -16,7 +16,15 @@ pytestmark = pytest.mark.skipif(
     reason="set RUN_DB_TESTS=1 and provide a live, migrated Postgres",
 )
 
-from intelligence.contracts import AnalogStats, EventEmbeddingRow, NewsEvent, Signal  # noqa: E402
+from intelligence.contracts import (  # noqa: E402
+    AnalogStats,
+    BacktestReport,
+    BacktestRun,
+    EventEmbeddingRow,
+    Metrics,
+    NewsEvent,
+    Signal,
+)
 from intelligence.embeddings import StubEmbedder  # noqa: E402
 
 from backend.db.base import dispose_engine  # noqa: E402
@@ -98,5 +106,31 @@ async def test_signal_jsonb_and_pgvector_roundtrip():
     await repo.create_signal(old)
     due = await repo.signals_for_outcome(created_before=now - timedelta(hours=4), limit=50)
     assert any(s.id == old.id for s in due)
+
+    await dispose_engine()
+
+
+async def test_backtest_persist_roundtrip():
+    repo = SqlAlchemyRepository()
+    run_id = uuid4()
+    overall = Metrics(
+        sample_size=7, mean_return={"1h": 0.02}, hit_rate={"1h": 0.7}, confidence_return_corr=0.4
+    )
+    run = BacktestRun(
+        id=run_id,
+        created_at=datetime.now(timezone.utc),
+        params={"strategy": "raw_bias", "counts": {"events": 10, "triggered": 7}},
+        dataset_ref=f"synthetic:test-{run_id.hex[:6]}",
+    )
+    report = BacktestReport(run_id=run_id, by_event_type={"exploit": overall}, overall=overall)
+    await repo.save_backtest(run, report)
+
+    runs = await repo.list_backtest_runs()
+    assert any(r.id == run_id for r in runs)
+
+    got = await repo.get_backtest_report(run_id)
+    assert got is not None
+    assert got.overall.sample_size == 7
+    assert got.by_event_type["exploit"].hit_rate["1h"] == 0.7
 
     await dispose_engine()

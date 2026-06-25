@@ -1,12 +1,28 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { BacktestViewer } from "./components/BacktestViewer";
 import { SignalFeed } from "./components/SignalFeed";
 
 type Tab = "live" | "backtest";
 
+function tabFromHash(): Tab {
+  return typeof window !== "undefined" && window.location.hash === "#backtest" ? "backtest" : "live";
+}
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>("live");
+  const [tab, setTab] = useState<Tab>(tabFromHash);
+
+  useEffect(() => {
+    const onHash = () => setTab(tabFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  const select = (t: Tab) => {
+    window.location.hash = t === "backtest" ? "#backtest" : "";
+    setTab(t);
+  };
+
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-10 border-b border-slate-800 bg-[#0b0f17]/90 backdrop-blur">
@@ -16,10 +32,10 @@ export default function App() {
             <span className="text-xs text-slate-500">news-driven signals</span>
           </div>
           <nav className="flex gap-1">
-            <TabButton active={tab === "live"} onClick={() => setTab("live")}>
+            <TabButton active={tab === "live"} onClick={() => select("live")}>
               Live feed
             </TabButton>
-            <TabButton active={tab === "backtest"} onClick={() => setTab("backtest")}>
+            <TabButton active={tab === "backtest"} onClick={() => select("backtest")}>
               Backtest
             </TabButton>
           </nav>

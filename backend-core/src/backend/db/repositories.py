@@ -64,6 +64,7 @@ class Repository(Protocol):
     async def analog_returns(
         self, instrument: str, event_type: str, embedding: list[float], k: int
     ) -> list[AnalogRow]: ...
+    async def save_backtest(self, run: BacktestRun, report: BacktestReport) -> None: ...
     async def list_backtest_runs(self) -> list[BacktestRun]: ...
     async def get_backtest_report(self, run_id: UUID) -> Optional[BacktestReport]: ...
 
@@ -129,6 +130,8 @@ class InMemoryRepository:
         self._signals: dict[UUID, Signal] = {}
         self._news: dict[str, NewsEvent] = {}
         self._embeddings: list[EmbeddingRecord] = []
+        self._runs: dict[UUID, BacktestRun] = {}
+        self._reports: dict[UUID, BacktestReport] = {}
 
     async def save_news_event(self, news: NewsEvent) -> None:
         self._news[news.id] = news.model_copy(deep=True)
@@ -185,11 +188,17 @@ class InMemoryRepository:
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return [_embedding_returns(rec) for _, rec in scored[:k]]
 
+    async def save_backtest(self, run: BacktestRun, report: BacktestReport) -> None:
+        self._runs[run.id] = run.model_copy(deep=True)
+        self._reports[report.run_id] = report.model_copy(deep=True)
+
     async def list_backtest_runs(self) -> list[BacktestRun]:
-        return []
+        runs = sorted(self._runs.values(), key=lambda r: r.created_at, reverse=True)
+        return [r.model_copy(deep=True) for r in runs]
 
     async def get_backtest_report(self, run_id: UUID) -> Optional[BacktestReport]:
-        return None
+        rep = self._reports.get(run_id)
+        return rep.model_copy(deep=True) if rep else None
 
 
 # --- SQLAlchemy -------------------------------------------------------------
@@ -301,6 +310,31 @@ class SqlAlchemyRepository:
         async with self._sm() as session:
             rows = (await session.execute(stmt)).all()
         return [tuple(r) for r in rows]
+
+    async def save_backtest(self, run: BacktestRun, report: BacktestReport) -> None:
+        async with self._sm() as session:
+            run_row = await session.get(BacktestRunRow, run.id)
+            run_values = dict(
+                id=run.id, created_at=run.created_at, params=run.params, dataset_ref=run.dataset_ref
+            )
+            if run_row is None:
+                session.add(BacktestRunRow(**run_values))
+            else:
+                for key, value in run_values.items():
+                    setattr(run_row, key, value)
+
+            report_values = dict(
+                run_id=report.run_id,
+                by_event_type={k: v.model_dump() for k, v in report.by_event_type.items()},
+                overall=report.overall.model_dump(),
+            )
+            report_row = await session.get(BacktestReportRow, report.run_id)
+            if report_row is None:
+                session.add(BacktestReportRow(**report_values))
+            else:
+                for key, value in report_values.items():
+                    setattr(report_row, key, value)
+            await session.commit()
 
     async def list_backtest_runs(self) -> list[BacktestRun]:
         async with self._sm() as session:
