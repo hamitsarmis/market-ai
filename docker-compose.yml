@@ -33,5 +33,18 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
 
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      # Baked into env.js at container start; the browser calls these from the host.
+      API_BASE_URL: ${FRONTEND_API_BASE_URL:-http://127.0.0.1:8000}
+      WS_URL: ${FRONTEND_WS_URL:-}
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      - backend
+
 volumes:
   pgdata:
