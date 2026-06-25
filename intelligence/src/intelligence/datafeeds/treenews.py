@@ -53,7 +53,8 @@ def news_item_to_row(item: dict) -> dict:
         "received_at": iso,
         "published_at": iso,
         "title": item.get("title") or "",
-        "body": item.get("info") or "",
+        # `info` is sometimes a dict (quote-tweet metadata), not text.
+        "body": item.get("info") if isinstance(item.get("info"), str) else "",
         "symbols": "|".join(extract_symbols(item.get("suggestions"))),
         "url": item.get("url") or "",
     }

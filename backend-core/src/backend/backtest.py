@@ -75,6 +75,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--n-events", type=int, default=24)
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--dataset-ref", help="label stored with the run")
+    p.add_argument(
+        "--limit", type=int, help="cap interpreted news items (cost control for real runs)"
+    )
     return p
 
 
@@ -94,6 +97,13 @@ def main(argv=None) -> int:
             return 2
         news, store = args.news, args.price
         dataset_ref = args.dataset_ref or f"{args.news} + {args.price}"
+
+    if args.limit is not None:
+        from intelligence.loaders import load_news_csv
+
+        news = load_news_csv(news) if isinstance(news, str) else news
+        news = list(news)[: args.limit]
+        dataset_ref += f" (limit {args.limit})"
 
     policy = load_policy(args.policy)
     result = run_backtest_full(

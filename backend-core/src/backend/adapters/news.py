@@ -53,6 +53,11 @@ def _candidate_items(payload) -> Iterable[dict]:
             yield from _candidate_items(item)
 
 
+def _text_or_none(value) -> Optional[str]:
+    # Tree News `info` is sometimes a dict (e.g. quote-tweet metadata), not text.
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def normalize_tree_item(item: dict) -> Optional[NewsEvent]:
     title = item.get("title")
     raw_time = item.get("time")
@@ -68,7 +73,7 @@ def normalize_tree_item(item: dict) -> Optional[NewsEvent]:
         received_at=datetime.now(timezone.utc),
         published_at=datetime.fromtimestamp(ms / 1000, tz=timezone.utc),
         title=str(title),
-        body=item.get("info") or None,
+        body=_text_or_none(item.get("info")),
         symbols=extract_symbols(item.get("suggestions")),
         url=item.get("url") or None,
         raw=item,

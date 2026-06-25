@@ -35,6 +35,13 @@ def test_normalize_rejects_non_news():
     assert normalize_tree_item({"title": "x"}) is None  # no time
 
 
+def test_normalize_tolerates_dict_info():
+    # Tree News `info` is sometimes a dict (quote-tweet metadata), not a string.
+    ev = normalize_tree_item({**ITEM, "info": {"twitterId": "1", "isSelfReply": False}})
+    assert ev is not None
+    assert ev.body is None
+
+
 def test_frame_to_events_bare_wrapped_list():
     assert len(frame_to_events(json.dumps(ITEM))) == 1
     assert len(frame_to_events(json.dumps([ITEM, ITEM]))) == 2

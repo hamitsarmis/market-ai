@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
@@ -31,6 +32,8 @@ from .prices import PriceStore
 from .returns import apply_direction, forward_returns
 
 InterpretFn = Callable[[NewsEvent], InterpretedSignal]
+
+logger = logging.getLogger("intelligence.backtest")
 
 
 @dataclass
@@ -88,7 +91,11 @@ def run_backtest_full(
     n_triggered = n_confirmed = n_skipped = 0
 
     for event in news_list:
-        signal = interpret_fn(event)
+        try:
+            signal = interpret_fn(event)
+        except Exception as exc:  # one bad item shouldn't kill a long real run
+            logger.warning("interpret failed for %s: %s", event.id, exc)
+            continue
         series = store.get(signal.instrument)
         if series is None:
             n_skipped += 1
