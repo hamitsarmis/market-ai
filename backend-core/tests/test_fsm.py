@@ -1,0 +1,128 @@
+"""FSM transitions with an in-memory repo and injected fakes (no network/DB)."""
+
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+
+from intelligence.config import PolicyConfig
+from intelligence.confirmation import ConfirmationOutcome
+from intelligence.contracts import InterpretedSignal, NewsEvent
+from intelligence.prices import PriceSeries
+
+from backend.db.repositories import InMemoryRepository
+from backend.fsm.orchestrator import Orchestrator
+
+POLICY = PolicyConfig(
+    min_confidence=0.6,
+    tradable_event_types=["macro_regime", "exploit", "depeg", "regulation"],
+    window_seconds=180,
+    pre_news_lookback_seconds=300,
+    breakout_buffer_bps=5,
+    momentum_lookback_seconds=60,
+    volume_mult=1.5,
+)
+
+
+def _news() -> NewsEvent:
+    now = datetime.now(timezone.utc)
+    return NewsEvent(id="n1", source="x", received_at=now, published_at=now, title="t", symbols=["BTCUSDT"])
+
+
+def _interp(**over) -> InterpretedSignal:
+    base = dict(
+        impact="high",
+        event_type="macro_regime",
+        instrument="BTCUSDT",
+        direction="bullish",
+        confidence=0.8,
+        horizon="intraday",
+        rationale="r",
+    )
+    base.update(over)
+    return InterpretedSignal(**base)
+
+
+def _tiny_series() -> PriceSeries:
+    t = np.array(["2024-01-01T00:00:00"], dtype="datetime64[ns]")
+    a = np.array([100.0])
+    return PriceSeries("BTCUSDT", t, a, a, a, a, a, 60)
+
+
+class _FakePriceFeed:
+    async def recent_series(self, instrument, lookback_seconds, *, interval=None):
+        return _tiny_series()
+
+
+def _orch(interp, *, repo=None, broadcaster=None, confirm=None, schedule=False):
+    return Orchestrator(
+        repo or InMemoryRepository(),
+        _FakePriceFeed(),
+        POLICY,
+        interpret_fn=lambda n: interp,
+        broadcaster=broadcaster,
+        confirm_fn=confirm or (lambda *a: ConfirmationOutcome(False)),
+        schedule_confirmation=schedule,
+        poll_interval=0.0,
+    )
+
+
+async def test_neutral_expires():
+    repo, types = InMemoryRepository(), []
+
+    async def bc(m):
+        types.append(m["type"])
+
+    sig = await _orch(_interp(direction="neutral"), repo=repo, broadcaster=bc).handle_news(_news())
+    assert sig.state == "EXPIRED"
+    assert types == ["signal.created", "signal.updated", "signal.updated"]
+    assert (await repo.get_signal(sig.id)).state == "EXPIRED"
+
+
+async def test_low_confidence_expires():
+    sig = await _orch(_interp(confidence=0.3)).handle_news(_news())
+    assert sig.state == "EXPIRED"
+
+
+async def test_listing_not_tradable_expires():
+    sig = await _orch(_interp(event_type="listing")).handle_news(_news())
+    assert sig.state == "EXPIRED"
+
+
+async def test_tradable_goes_pending_with_deadline():
+    sig = await _orch(_interp()).handle_news(_news())
+    assert sig.state == "PENDING_CONFIRMATION"
+    assert sig.confirm_deadline is not None
+    assert sig.instrument == "BTCUSDT" and sig.direction == "bullish"
+
+
+async def test_confirmation_promotes_to_trade_signal():
+    repo = InMemoryRepository()
+
+    def confirm(series, t0, direction, policy):
+        return ConfirmationOutcome(
+            confirmed=True,
+            confirmed_at=t0,
+            trigger="breakout+momentum+volume",
+            price_at_signal=100.0,
+            price_at_confirm=101.0,
+        )
+
+    orch = _orch(_interp(), repo=repo, confirm=confirm)
+    sig = await orch.handle_news(_news())
+    final = await orch._run_confirmation(sig, t0=sig.created_at)
+    assert final.state == "TRADE_SIGNAL"
+    assert final.confirmation.confirmed is True
+    assert final.confirmation.price_at_confirm == 101.0
+    assert (await repo.get_signal(sig.id)).state == "TRADE_SIGNAL"
+
+
+async def test_confirmation_deadline_expires():
+    repo = InMemoryRepository()
+    orch = _orch(
+        _interp(), repo=repo, confirm=lambda *a: ConfirmationOutcome(False, price_at_signal=100.0)
+    )
+    sig = await orch.handle_news(_news())
+    sig = sig.model_copy(update={"confirm_deadline": datetime.now(timezone.utc) - timedelta(seconds=1)})
+    final = await orch._run_confirmation(sig, t0=sig.created_at)
+    assert final.state == "EXPIRED"
+    assert final.confirmation is not None and final.confirmation.confirmed is False

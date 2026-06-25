@@ -31,6 +31,18 @@ class ConfirmationOutcome:
     price_at_confirm: Optional[float] = None
 
 
+def passes_trigger(
+    direction: Direction, confidence: float, event_type: str, policy: PolicyConfig
+) -> bool:
+    """Policy trigger (ANALYZED -> PENDING_CONFIRMATION). One definition for the live
+    orchestrator and the backtest, so the rule never diverges."""
+    return (
+        direction != "neutral"
+        and confidence >= policy.min_confidence
+        and event_type in policy.tradable_event_types
+    )
+
+
 def simulate_confirmation(
     series: PriceSeries,
     t0: datetime,

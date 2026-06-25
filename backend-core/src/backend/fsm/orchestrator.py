@@ -1,0 +1,211 @@
+"""FSM orchestrator: NewsEvent → Signal lifecycle (CONTRACT §5).
+
+    NEW → ANALYZED → PENDING_CONFIRMATION → ( TRADE_SIGNAL | EXPIRED )
+
+The interpreter/enrichment come from ``intelligence``; thresholds come from the
+PolicyConfig (loaded from policy/). The live confirmation watcher reuses
+``intelligence.confirmation.simulate_confirmation`` over a recent kline window, so it
+runs the exact same criteria as the backtest. Every transition is persisted and
+broadcast over the WS.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Awaitable, Callable, Optional
+from uuid import uuid4
+
+from intelligence.config import PolicyConfig
+from intelligence.confirmation import (
+    ConfirmationOutcome,
+    passes_trigger,
+    simulate_confirmation,
+)
+from intelligence.contracts import (
+    AnalogStats,
+    ConfirmationResult,
+    InterpretedSignal,
+    NewsEvent,
+    Signal,
+)
+from intelligence.prices import PriceSeries
+
+from ..adapters.news import NewsSource
+from ..adapters.price import PriceFeed
+from ..db.repositories import Repository
+
+logger = logging.getLogger("backend.fsm")
+
+Broadcaster = Callable[[dict], Awaitable[None]]
+InterpretFn = Callable[[NewsEvent], InterpretedSignal]
+AnalogFn = Callable[[Signal, NewsEvent], Awaitable[Optional[AnalogStats]]]
+ConfirmFn = Callable[[PriceSeries, datetime, str, PolicyConfig], ConfirmationOutcome]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Orchestrator:
+    def __init__(
+        self,
+        repo: Repository,
+        price_feed: PriceFeed,
+        policy: PolicyConfig,
+        *,
+        interpret_fn: InterpretFn,
+        analog_fn: Optional[AnalogFn] = None,
+        broadcaster: Optional[Broadcaster] = None,
+        confirm_fn: ConfirmFn = simulate_confirmation,
+        poll_interval: float = 5.0,
+        schedule_confirmation: bool = True,
+        default_instrument: str = "BTCUSDT",
+    ) -> None:
+        self.repo = repo
+        self.price_feed = price_feed
+        self.policy = policy
+        self.interpret_fn = interpret_fn
+        self.analog_fn = analog_fn
+        self.broadcaster = broadcaster
+        self.confirm_fn = confirm_fn
+        self.poll_interval = poll_interval
+        self.schedule_confirmation = schedule_confirmation
+        self.default_instrument = default_instrument
+        self._tasks: set[asyncio.Task] = set()
+
+    # --- broadcast helper --------------------------------------------------
+    async def _broadcast(self, message_type: str, signal: Signal) -> None:
+        if self.broadcaster is None:
+            return
+        await self.broadcaster({"type": message_type, "signal": signal.model_dump(mode="json")})
+
+    # --- main pipeline -----------------------------------------------------
+    async def handle_news(self, news: NewsEvent) -> Signal:
+        await self.repo.save_news_event(news)
+        t0 = news.published_at or news.received_at
+
+        signal = Signal(
+            id=uuid4(),
+            news_event_id=news.id,
+            instrument=news.symbols[0] if news.symbols else self.default_instrument,
+            direction="neutral",
+            confidence=0.0,
+            event_type="other",
+            state="NEW",
+            created_at=_now(),
+            updated_at=_now(),
+        )
+        await self.repo.create_signal(signal)
+        await self._broadcast("signal.created", signal)
+
+        # interpret (sync SDK call — off the event loop) -> ANALYZED
+        interp = await asyncio.to_thread(self.interpret_fn, news)
+        signal = signal.model_copy(
+            update=dict(
+                instrument=interp.instrument,
+                direction=interp.direction,
+                confidence=interp.confidence,
+                event_type=interp.event_type,
+                state="ANALYZED",
+                updated_at=_now(),
+            )
+        )
+        if self.analog_fn is not None:
+            try:
+                analog = await self.analog_fn(signal, news)
+                if analog is not None:
+                    signal = signal.model_copy(update={"analog": analog})
+            except Exception as exc:  # enrichment is best-effort
+                logger.warning("enrichment failed for %s: %s", signal.id, exc)
+        await self.repo.update_signal(signal)
+        await self._broadcast("signal.updated", signal)
+
+        # trigger -> PENDING_CONFIRMATION or EXPIRED
+        if passes_trigger(interp.direction, interp.confidence, interp.event_type, self.policy):
+            deadline = t0 + timedelta(seconds=self.policy.window_seconds)
+            signal = signal.model_copy(
+                update={"state": "PENDING_CONFIRMATION", "confirm_deadline": deadline, "updated_at": _now()}
+            )
+            await self.repo.update_signal(signal)
+            await self._broadcast("signal.updated", signal)
+            if self.schedule_confirmation:
+                self._spawn(self._run_confirmation(signal, t0))
+        else:
+            signal = signal.model_copy(update={"state": "EXPIRED", "updated_at": _now()})
+            await self.repo.update_signal(signal)
+            await self._broadcast("signal.updated", signal)
+        return signal
+
+    # --- confirmation watcher ---------------------------------------------
+    async def _run_confirmation(self, signal: Signal, t0: datetime) -> Signal:
+        deadline = signal.confirm_deadline or (t0 + timedelta(seconds=self.policy.window_seconds))
+        lookback = self.policy.pre_news_lookback_seconds + self.policy.window_seconds + 120
+        last: Optional[ConfirmationOutcome] = None
+        while True:
+            try:
+                series = await self.price_feed.recent_series(signal.instrument, lookback)
+                last = self.confirm_fn(series, t0, signal.direction, self.policy)
+            except Exception as exc:
+                logger.warning("confirmation check failed for %s: %s", signal.id, exc)
+            if last is not None and last.confirmed:
+                return await self._confirm(signal, last)
+            if _now() >= deadline:
+                return await self._expire(signal, last)
+            await asyncio.sleep(self.poll_interval)
+
+    async def _confirm(self, signal: Signal, outcome: ConfirmationOutcome) -> Signal:
+        result = ConfirmationResult(
+            confirmed=True,
+            confirmed_at=outcome.confirmed_at,
+            trigger=outcome.trigger,
+            price_at_signal=outcome.price_at_signal,
+            price_at_confirm=outcome.price_at_confirm,
+        )
+        signal = signal.model_copy(
+            update={"state": "TRADE_SIGNAL", "confirmation": result, "updated_at": _now()}
+        )
+        await self.repo.update_signal(signal)
+        await self._broadcast("signal.updated", signal)
+        logger.info("TRADE_SIGNAL %s %s %s", signal.instrument, signal.direction, signal.id)
+        return signal
+
+    async def _expire(self, signal: Signal, outcome: Optional[ConfirmationOutcome]) -> Signal:
+        result = (
+            ConfirmationResult(confirmed=False, price_at_signal=outcome.price_at_signal)
+            if outcome is not None
+            else None
+        )
+        signal = signal.model_copy(
+            update={"state": "EXPIRED", "confirmation": result, "updated_at": _now()}
+        )
+        await self.repo.update_signal(signal)
+        await self._broadcast("signal.updated", signal)
+        return signal
+
+    # --- live loop ---------------------------------------------------------
+    async def run(self, news_source: NewsSource) -> None:
+        logger.info("orchestrator live loop starting")
+        async for news in news_source.stream():
+            self._spawn(self._safe_handle(news))
+
+    async def _safe_handle(self, news: NewsEvent) -> None:
+        try:
+            await self.handle_news(news)
+        except Exception:
+            logger.exception("failed to handle news %s", news.id)
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def aclose(self) -> None:
+        for task in list(self._tasks):
+            task.cancel()
+        for task in list(self._tasks):
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass

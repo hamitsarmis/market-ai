@@ -1,0 +1,18 @@
+# Dev override: hot reload + source mounts.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+# The image installs both packages editable, so mounting src over them hot-reloads.
+
+services:
+  backend:
+    volumes:
+      - ./backend-core/src:/app/backend-core/src
+      - ./intelligence/src:/app/intelligence/src
+      - ./policy:/app/policy
+      - ./contract:/app/contract
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        cd /app/backend-core && alembic upgrade head &&
+        uvicorn backend.main:app --host 0.0.0.0 --port 8000
+        --reload --reload-dir /app/backend-core/src --reload-dir /app/intelligence/src

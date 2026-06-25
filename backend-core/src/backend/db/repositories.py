@@ -1,0 +1,326 @@
+"""Repository: the persistence boundary the API and FSM depend on.
+
+A ``Repository`` Protocol with two implementations:
+
+* :class:`InMemoryRepository` — for unit tests and ingestion-off runs (no DB). It
+  even does a brute-force cosine for analog retrieval so the analog/backfill paths
+  are testable without Postgres.
+* :class:`SqlAlchemyRepository` — Postgres-backed, hydrating ORM rows ⇄ Pydantic,
+  using pgvector cosine distance for analog retrieval.
+
+Nested objects round-trip through JSONB via ``model_dump(mode="json")`` so datetimes
+become ISO strings on the way in and Pydantic re-parses them on the way out.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional, Protocol, runtime_checkable
+from uuid import UUID
+
+import numpy as np
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from intelligence.contracts import (
+    AnalogStats,
+    BacktestReport,
+    BacktestRun,
+    ConfirmationResult,
+    EventEmbeddingRow as EmbeddingRecord,
+    Metrics,
+    NewsEvent,
+    Signal,
+)
+
+from .base import get_sessionmaker
+from .models import (
+    BacktestReportRow,
+    BacktestRunRow,
+    EventEmbeddingRow as EventEmbeddingTable,
+    NewsEventRow,
+    SignalRow,
+)
+
+# An analog row aligned to RETURN_HORIZONS order: (5m, 15m, 1h, 4h).
+AnalogRow = tuple[Optional[float], Optional[float], Optional[float], Optional[float]]
+_OUTCOME_STATES = ("TRADE_SIGNAL", "EXPIRED")
+
+
+@runtime_checkable
+class Repository(Protocol):
+    async def save_news_event(self, news: NewsEvent) -> None: ...
+    async def get_news_event(self, news_event_id: str) -> Optional[NewsEvent]: ...
+    async def create_signal(self, signal: Signal) -> Signal: ...
+    async def update_signal(self, signal: Signal) -> Signal: ...
+    async def get_signal(self, signal_id: UUID) -> Optional[Signal]: ...
+    async def list_signals(
+        self, *, state=None, event_type=None, instrument=None, limit: int = 100
+    ) -> list[Signal]: ...
+    async def signals_for_outcome(
+        self, *, created_before: datetime, limit: int = 100
+    ) -> list[Signal]: ...
+    async def add_event_embedding(self, record: EmbeddingRecord) -> None: ...
+    async def analog_returns(
+        self, instrument: str, event_type: str, embedding: list[float], k: int
+    ) -> list[AnalogRow]: ...
+    async def list_backtest_runs(self) -> list[BacktestRun]: ...
+    async def get_backtest_report(self, run_id: UUID) -> Optional[BacktestReport]: ...
+
+
+# --- converters -------------------------------------------------------------
+def _signal_values(sig: Signal) -> dict:
+    return dict(
+        id=sig.id,
+        news_event_id=sig.news_event_id,
+        instrument=sig.instrument,
+        direction=sig.direction,
+        confidence=sig.confidence,
+        event_type=sig.event_type,
+        state=sig.state,
+        analog=sig.analog.model_dump(mode="json") if sig.analog else None,
+        created_at=sig.created_at,
+        updated_at=sig.updated_at,
+        confirm_deadline=sig.confirm_deadline,
+        confirmation=sig.confirmation.model_dump(mode="json") if sig.confirmation else None,
+        outcome=sig.outcome,
+    )
+
+
+def _to_signal(row: SignalRow) -> Signal:
+    return Signal(
+        id=row.id,
+        news_event_id=row.news_event_id,
+        instrument=row.instrument,
+        direction=row.direction,
+        confidence=row.confidence,
+        event_type=row.event_type,
+        state=row.state,
+        analog=AnalogStats(**row.analog) if row.analog else None,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        confirm_deadline=row.confirm_deadline,
+        confirmation=ConfirmationResult(**row.confirmation) if row.confirmation else None,
+        outcome=row.outcome,
+    )
+
+
+def _to_news(row: NewsEventRow) -> NewsEvent:
+    return NewsEvent(
+        id=row.id,
+        source=row.source,
+        received_at=row.received_at,
+        published_at=row.published_at,
+        title=row.title,
+        body=row.body,
+        symbols=row.symbols or [],
+        url=row.url,
+        raw=row.raw or {},
+    )
+
+
+def _embedding_returns(record: EmbeddingRecord) -> AnalogRow:
+    return (record.fwd_return_5m, record.fwd_return_15m, record.fwd_return_1h, record.fwd_return_4h)
+
+
+# --- in-memory --------------------------------------------------------------
+class InMemoryRepository:
+    def __init__(self) -> None:
+        self._signals: dict[UUID, Signal] = {}
+        self._news: dict[str, NewsEvent] = {}
+        self._embeddings: list[EmbeddingRecord] = []
+
+    async def save_news_event(self, news: NewsEvent) -> None:
+        self._news[news.id] = news.model_copy(deep=True)
+
+    async def get_news_event(self, news_event_id: str) -> Optional[NewsEvent]:
+        found = self._news.get(news_event_id)
+        return found.model_copy(deep=True) if found else None
+
+    async def create_signal(self, signal: Signal) -> Signal:
+        self._signals[signal.id] = signal.model_copy(deep=True)
+        return signal
+
+    async def update_signal(self, signal: Signal) -> Signal:
+        self._signals[signal.id] = signal.model_copy(deep=True)
+        return signal
+
+    async def get_signal(self, signal_id: UUID) -> Optional[Signal]:
+        found = self._signals.get(signal_id)
+        return found.model_copy(deep=True) if found else None
+
+    async def list_signals(self, *, state=None, event_type=None, instrument=None, limit=100):
+        items = sorted(self._signals.values(), key=lambda s: s.created_at, reverse=True)
+        out = [
+            s
+            for s in items
+            if (state is None or s.state == state)
+            and (event_type is None or s.event_type == event_type)
+            and (instrument is None or s.instrument == instrument)
+        ]
+        return [s.model_copy(deep=True) for s in out[:limit]]
+
+    async def signals_for_outcome(self, *, created_before: datetime, limit: int = 100):
+        out = [
+            s
+            for s in self._signals.values()
+            if s.state in _OUTCOME_STATES and s.outcome is None and s.created_at < created_before
+        ]
+        out.sort(key=lambda s: s.created_at)
+        return [s.model_copy(deep=True) for s in out[:limit]]
+
+    async def add_event_embedding(self, record: EmbeddingRecord) -> None:
+        self._embeddings.append(record.model_copy(deep=True))
+
+    async def analog_returns(self, instrument, event_type, embedding, k):
+        query = np.asarray(embedding, dtype=float)
+        qnorm = float(np.linalg.norm(query)) or 1.0
+        scored = []
+        for rec in self._embeddings:
+            if rec.instrument != instrument or rec.event_type != event_type:
+                continue
+            vec = np.asarray(rec.embedding, dtype=float)
+            vnorm = float(np.linalg.norm(vec)) or 1.0
+            scored.append((float(query @ vec) / (qnorm * vnorm), rec))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [_embedding_returns(rec) for _, rec in scored[:k]]
+
+    async def list_backtest_runs(self) -> list[BacktestRun]:
+        return []
+
+    async def get_backtest_report(self, run_id: UUID) -> Optional[BacktestReport]:
+        return None
+
+
+# --- SQLAlchemy -------------------------------------------------------------
+class SqlAlchemyRepository:
+    def __init__(self, sessionmaker: Optional[async_sessionmaker] = None) -> None:
+        self._sm = sessionmaker or get_sessionmaker()
+
+    async def save_news_event(self, news: NewsEvent) -> None:
+        async with self._sm() as session:
+            row = await session.get(NewsEventRow, news.id)
+            # python mode: keep datetimes as datetime (TIMESTAMPTZ) and symbols/raw
+            # as list/dict (JSONB). mode="json" would stringify the datetimes.
+            values = news.model_dump()
+            if row is None:
+                session.add(NewsEventRow(**values))
+            else:
+                for key, value in values.items():
+                    setattr(row, key, value)
+            await session.commit()
+
+    async def get_news_event(self, news_event_id: str) -> Optional[NewsEvent]:
+        async with self._sm() as session:
+            row = await session.get(NewsEventRow, news_event_id)
+            return _to_news(row) if row else None
+
+    async def create_signal(self, signal: Signal) -> Signal:
+        async with self._sm() as session:
+            session.add(SignalRow(**_signal_values(signal)))
+            await session.commit()
+        return signal
+
+    async def update_signal(self, signal: Signal) -> Signal:
+        async with self._sm() as session:
+            row = await session.get(SignalRow, signal.id)
+            if row is None:
+                session.add(SignalRow(**_signal_values(signal)))
+            else:
+                for key, value in _signal_values(signal).items():
+                    setattr(row, key, value)
+            await session.commit()
+        return signal
+
+    async def get_signal(self, signal_id: UUID) -> Optional[Signal]:
+        async with self._sm() as session:
+            row = await session.get(SignalRow, signal_id)
+            return _to_signal(row) if row else None
+
+    async def list_signals(self, *, state=None, event_type=None, instrument=None, limit=100):
+        stmt = select(SignalRow)
+        if state is not None:
+            stmt = stmt.where(SignalRow.state == state)
+        if event_type is not None:
+            stmt = stmt.where(SignalRow.event_type == event_type)
+        if instrument is not None:
+            stmt = stmt.where(SignalRow.instrument == instrument)
+        stmt = stmt.order_by(SignalRow.created_at.desc()).limit(limit)
+        async with self._sm() as session:
+            rows = (await session.execute(stmt)).scalars().all()
+        return [_to_signal(r) for r in rows]
+
+    async def signals_for_outcome(self, *, created_before: datetime, limit: int = 100):
+        stmt = (
+            select(SignalRow)
+            .where(
+                SignalRow.state.in_(_OUTCOME_STATES),
+                SignalRow.outcome.is_(None),
+                SignalRow.created_at < created_before,
+            )
+            .order_by(SignalRow.created_at)
+            .limit(limit)
+        )
+        async with self._sm() as session:
+            rows = (await session.execute(stmt)).scalars().all()
+        return [_to_signal(r) for r in rows]
+
+    async def add_event_embedding(self, record: EmbeddingRecord) -> None:
+        async with self._sm() as session:
+            session.add(
+                EventEmbeddingTable(
+                    id=record.id,
+                    news_event_id=record.news_event_id,
+                    embedding=record.embedding,
+                    instrument=record.instrument,
+                    event_type=record.event_type,
+                    fwd_return_5m=record.fwd_return_5m,
+                    fwd_return_15m=record.fwd_return_15m,
+                    fwd_return_1h=record.fwd_return_1h,
+                    fwd_return_4h=record.fwd_return_4h,
+                    occurred_at=record.occurred_at,
+                )
+            )
+            await session.commit()
+
+    async def analog_returns(self, instrument, event_type, embedding, k):
+        stmt = (
+            select(
+                EventEmbeddingTable.fwd_return_5m,
+                EventEmbeddingTable.fwd_return_15m,
+                EventEmbeddingTable.fwd_return_1h,
+                EventEmbeddingTable.fwd_return_4h,
+            )
+            .where(
+                EventEmbeddingTable.instrument == instrument,
+                EventEmbeddingTable.event_type == event_type,
+            )
+            .order_by(EventEmbeddingTable.embedding.cosine_distance(embedding))
+            .limit(k)
+        )
+        async with self._sm() as session:
+            rows = (await session.execute(stmt)).all()
+        return [tuple(r) for r in rows]
+
+    async def list_backtest_runs(self) -> list[BacktestRun]:
+        async with self._sm() as session:
+            rows = (
+                await session.execute(
+                    select(BacktestRunRow).order_by(BacktestRunRow.created_at.desc())
+                )
+            ).scalars().all()
+        return [
+            BacktestRun(id=r.id, created_at=r.created_at, params=r.params, dataset_ref=r.dataset_ref)
+            for r in rows
+        ]
+
+    async def get_backtest_report(self, run_id: UUID) -> Optional[BacktestReport]:
+        async with self._sm() as session:
+            row = await session.get(BacktestReportRow, run_id)
+        if row is None:
+            return None
+        return BacktestReport(
+            run_id=row.run_id,
+            by_event_type={k: Metrics(**v) for k, v in (row.by_event_type or {}).items()},
+            overall=Metrics(**row.overall),
+        )

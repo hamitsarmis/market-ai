@@ -23,7 +23,7 @@ from typing import Callable, Optional, Sequence
 from uuid import uuid4
 
 from .config import DEFAULT_BACKTEST_MODEL, PolicyConfig, load_policy
-from .confirmation import simulate_confirmation
+from .confirmation import passes_trigger, simulate_confirmation
 from .contracts import BacktestReport, InterpretedSignal, Metrics, NewsEvent
 from .loaders import load_news_csv
 from .metrics import ReturnRecord, compute_metrics, group_metrics
@@ -65,11 +65,7 @@ def _ensure_store(prices) -> PriceStore:
 
 
 def _triggers(signal: InterpretedSignal, policy: PolicyConfig) -> bool:
-    return (
-        signal.direction != "neutral"
-        and signal.confidence >= policy.min_confidence
-        and signal.event_type in policy.tradable_event_types
-    )
+    return passes_trigger(signal.direction, signal.confidence, signal.event_type, policy)
 
 
 def run_backtest_full(

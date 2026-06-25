@@ -1,0 +1,15 @@
+**/.venv
+**/venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/*.egg-info
+**/.coverage
+**/node_modules
+**/dist
+**/build
+.git
+data/
+**/*.csv
+frontend/dist
+docs/
