@@ -38,6 +38,18 @@ def pearson_corr(x: Sequence[float], y: Sequence[float]) -> float:
     return float(np.corrcoef(xa, ya)[0, 1])
 
 
+def _max_drawdown(returns: Sequence[float]) -> float:
+    """Largest peak-to-trough decline of the compounding equity curve (0..1)."""
+    equity = peak = 1.0
+    max_dd = 0.0
+    for r in returns:
+        equity *= 1.0 + r
+        peak = max(peak, equity)
+        if peak > 0:
+            max_dd = max(max_dd, (peak - equity) / peak)
+    return max_dd
+
+
 def compute_metrics(
     records: Sequence[ReturnRecord],
     *,
@@ -47,6 +59,7 @@ def compute_metrics(
     mean_return: dict[str, float] = {}
     hit_rate: dict[str, float] = {}
     profit_factor: dict[str, float] = {}
+    max_drawdown: dict[str, float] = {}
     for h in horizons:
         vals = [v for v in (r.returns.get(h) for r in records) if v is not None]
         if vals:
@@ -62,10 +75,12 @@ def compute_metrics(
                 if gross_loss > 0
                 else (999.0 if gross_profit > 0 else 0.0)
             )
+            max_drawdown[h] = _max_drawdown(vals)
         else:
             mean_return[h] = 0.0
             hit_rate[h] = 0.0
             profit_factor[h] = 0.0
+            max_drawdown[h] = 0.0
 
     pairs = [
         (r.confidence, r.returns.get(primary_horizon))
@@ -80,6 +95,7 @@ def compute_metrics(
         mean_return=mean_return,
         hit_rate=hit_rate,
         profit_factor=profit_factor,
+        max_drawdown=max_drawdown,
         confidence_return_corr=corr,
     )
 

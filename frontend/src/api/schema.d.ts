@@ -190,6 +190,10 @@ export interface components {
             profit_factor?: {
                 [key: string]: number;
             };
+            /** Max Drawdown */
+            max_drawdown?: {
+                [key: string]: number;
+            };
             /**
              * Confidence Return Corr
              * @default 0

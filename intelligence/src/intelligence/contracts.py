@@ -113,6 +113,8 @@ class Metrics(BaseModel):
     # horizon -> gross profit / gross loss (>1 profitable). Default keeps old
     # persisted reports loadable. Approved CONTRACT §9 extension.
     profit_factor: dict[str, float] = Field(default_factory=dict)
+    # horizon -> max peak-to-trough drawdown of the equity curve (0..1).
+    max_drawdown: dict[str, float] = Field(default_factory=dict)
     confidence_return_corr: float = 0.0
 
 

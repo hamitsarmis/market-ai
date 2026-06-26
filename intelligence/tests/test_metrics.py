@@ -39,6 +39,14 @@ def test_profit_factor():
     assert compute_metrics([ReturnRecord(0.5, {"1h": 0.01})]).profit_factor["1h"] == 999.0
 
 
+def test_max_drawdown():
+    # equity 1.0 -> 1.10 (peak) -> 0.88; drawdown = (1.10 - 0.88) / 1.10 = 0.20
+    records = [ReturnRecord(0.5, {"1h": 0.10}), ReturnRecord(0.5, {"1h": -0.20})]
+    assert compute_metrics(records).max_drawdown["1h"] == pytest.approx(0.20)
+    # monotonic up -> no drawdown
+    assert compute_metrics([ReturnRecord(0.5, {"1h": 0.05})]).max_drawdown["1h"] == 0.0
+
+
 def test_compute_metrics_skips_none_returns():
     records = [
         ReturnRecord(confidence=0.5, returns={"1h": None}),
