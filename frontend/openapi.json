@@ -450,6 +450,13 @@
             "type": "object",
             "title": "Max Drawdown"
           },
+          "sharpe_ratio": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Sharpe Ratio"
+          },
           "confidence_return_corr": {
             "type": "number",
             "title": "Confidence Return Corr",

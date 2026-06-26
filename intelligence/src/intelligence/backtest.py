@@ -158,12 +158,14 @@ def _fmt_metrics(m: Metrics) -> str:
     hr = "  ".join(f"{h}:{m.hit_rate.get(h, 0.0) * 100:4.0f}%" for h in horizons)
     pf = "  ".join(f"{h}:{m.profit_factor.get(h, 0.0):.2f}" for h in horizons)
     dd = "  ".join(f"{h}:{m.max_drawdown.get(h, 0.0) * 100:5.1f}%" for h in horizons)
+    sh = "  ".join(f"{h}:{m.sharpe_ratio.get(h, 0.0):+.2f}" for h in horizons)
     return (
         f"    n={m.sample_size}  corr(conf,ret)={m.confidence_return_corr:+.2f}\n"
-        f"    mean  {mr}\n"
-        f"    hit   {hr}\n"
-        f"    PF    {pf}\n"
-        f"    maxDD {dd}"
+        f"    mean   {mr}\n"
+        f"    hit    {hr}\n"
+        f"    PF     {pf}\n"
+        f"    maxDD  {dd}\n"
+        f"    Sharpe {sh}"
     )
 
 

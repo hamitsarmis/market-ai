@@ -50,6 +50,22 @@ def _max_drawdown(returns: Sequence[float]) -> float:
     return max_dd
 
 
+def _sharpe_ratio(returns: Sequence[float]) -> float:
+    """Mean return per unit of dispersion (risk-free rate 0, sample std).
+
+    A per-signal Sharpe — the events are discrete and irregular, so it is
+    deliberately NOT annualized (that would need a trade-frequency assumption we
+    don't have). 0.0 when dispersion is undefined (<2 points or zero variance).
+    """
+    arr = np.asarray(returns, dtype=float)
+    if arr.size < 2:
+        return 0.0
+    sd = float(arr.std(ddof=1))
+    if sd == 0.0:
+        return 0.0
+    return float(arr.mean() / sd)
+
+
 def compute_metrics(
     records: Sequence[ReturnRecord],
     *,
@@ -60,6 +76,7 @@ def compute_metrics(
     hit_rate: dict[str, float] = {}
     profit_factor: dict[str, float] = {}
     max_drawdown: dict[str, float] = {}
+    sharpe_ratio: dict[str, float] = {}
     for h in horizons:
         vals = [v for v in (r.returns.get(h) for r in records) if v is not None]
         if vals:
@@ -76,11 +93,13 @@ def compute_metrics(
                 else (999.0 if gross_profit > 0 else 0.0)
             )
             max_drawdown[h] = _max_drawdown(vals)
+            sharpe_ratio[h] = _sharpe_ratio(vals)
         else:
             mean_return[h] = 0.0
             hit_rate[h] = 0.0
             profit_factor[h] = 0.0
             max_drawdown[h] = 0.0
+            sharpe_ratio[h] = 0.0
 
     pairs = [
         (r.confidence, r.returns.get(primary_horizon))
@@ -96,6 +115,7 @@ def compute_metrics(
         hit_rate=hit_rate,
         profit_factor=profit_factor,
         max_drawdown=max_drawdown,
+        sharpe_ratio=sharpe_ratio,
         confidence_return_corr=corr,
     )
 

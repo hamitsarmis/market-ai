@@ -27,6 +27,9 @@ export function MetricsTable({
           {RETURN_HORIZONS.map((h) => (
             <th key={`dd-${h}`} className="py-2 pr-4 font-normal">maxDD {h}</th>
           ))}
+          {RETURN_HORIZONS.map((h) => (
+            <th key={`sh-${h}`} className="py-2 pr-4 font-normal">Sharpe {h}</th>
+          ))}
           <th className="py-2 pr-4 font-normal">corr(conf,ret)</th>
         </tr>
       </thead>
@@ -66,6 +69,14 @@ export function MetricsTable({
               return (
                 <td key={`dd-${h}`} className="py-2 pr-4 text-amber-300/90">
                   {dd == null ? "—" : `${(dd * 100).toFixed(1)}%`}
+                </td>
+              );
+            })}
+            {RETURN_HORIZONS.map((h) => {
+              const sh = m.sharpe_ratio?.[h];
+              return (
+                <td key={`sh-${h}`} className={`py-2 pr-4 ${(sh ?? 0) >= 0 ? "text-bull" : "text-bear"}`}>
+                  {sh == null ? "—" : sh.toFixed(2)}
                 </td>
               );
             })}

@@ -110,6 +110,7 @@ client from it.
 - `Metrics`: `sample_size`, `mean_return` (horizon→float), `hit_rate` (horizon→float),
   `profit_factor` (horizon→float; gross profit ÷ gross loss, >1 profitable),
   `max_drawdown` (horizon→float; max peak-to-trough decline of the equity curve, 0..1),
+  `sharpe_ratio` (horizon→float; per-signal mean÷std, risk-free 0, not annualized),
   `confidence_return_corr` (float)
 
 ## 10. Data model (Postgres + pgvector)

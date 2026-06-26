@@ -47,6 +47,17 @@ def test_max_drawdown():
     assert compute_metrics([ReturnRecord(0.5, {"1h": 0.05})]).max_drawdown["1h"] == 0.0
 
 
+def test_sharpe_ratio():
+    # returns 0.10/0.20/0.30 -> mean 0.20, sample std 0.10 -> Sharpe 2.0
+    records = [ReturnRecord(0.5, {"1h": r}) for r in (0.10, 0.20, 0.30)]
+    assert compute_metrics(records).sharpe_ratio["1h"] == pytest.approx(2.0)
+    # zero dispersion -> 0.0 sentinel (Sharpe undefined)
+    flat = [ReturnRecord(0.5, {"1h": 0.05}), ReturnRecord(0.5, {"1h": 0.05})]
+    assert compute_metrics(flat).sharpe_ratio["1h"] == 0.0
+    # single sample -> 0.0 (no dispersion estimate)
+    assert compute_metrics([ReturnRecord(0.5, {"1h": 0.05})]).sharpe_ratio["1h"] == 0.0
+
+
 def test_compute_metrics_skips_none_returns():
     records = [
         ReturnRecord(confidence=0.5, returns={"1h": None}),

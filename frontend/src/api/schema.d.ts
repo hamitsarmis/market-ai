@@ -194,6 +194,10 @@ export interface components {
             max_drawdown?: {
                 [key: string]: number;
             };
+            /** Sharpe Ratio */
+            sharpe_ratio?: {
+                [key: string]: number;
+            };
             /**
              * Confidence Return Corr
              * @default 0
