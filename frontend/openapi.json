@@ -436,6 +436,13 @@
             "type": "object",
             "title": "Hit Rate"
           },
+          "profit_factor": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Profit Factor"
+          },
           "confidence_return_corr": {
             "type": "number",
             "title": "Confidence Return Corr",

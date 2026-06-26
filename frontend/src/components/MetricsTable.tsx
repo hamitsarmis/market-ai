@@ -21,6 +21,9 @@ export function MetricsTable({
           {RETURN_HORIZONS.map((h) => (
             <th key={`h-${h}`} className="py-2 pr-4 font-normal">hit {h}</th>
           ))}
+          {RETURN_HORIZONS.map((h) => (
+            <th key={`pf-${h}`} className="py-2 pr-4 font-normal">PF {h}</th>
+          ))}
           <th className="py-2 pr-4 font-normal">corr(conf,ret)</th>
         </tr>
       </thead>
@@ -47,6 +50,14 @@ export function MetricsTable({
                 {Math.round((m.hit_rate?.[h] ?? 0) * 100)}%
               </td>
             ))}
+            {RETURN_HORIZONS.map((h) => {
+              const pf = m.profit_factor?.[h] ?? 0;
+              return (
+                <td key={`pf-${h}`} className={`py-2 pr-4 ${pf >= 1 ? "text-bull" : "text-bear"}`}>
+                  {pf ? pf.toFixed(2) : "—"}
+                </td>
+              );
+            })}
             <td className="py-2 pr-4 text-slate-300">{num(m.confidence_return_corr)}</td>
           </tr>
         ))}

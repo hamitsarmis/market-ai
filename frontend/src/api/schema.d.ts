@@ -186,6 +186,10 @@ export interface components {
             hit_rate?: {
                 [key: string]: number;
             };
+            /** Profit Factor */
+            profit_factor?: {
+                [key: string]: number;
+            };
             /**
              * Confidence Return Corr
              * @default 0

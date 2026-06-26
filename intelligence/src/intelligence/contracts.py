@@ -110,6 +110,9 @@ class Metrics(BaseModel):
     sample_size: int
     mean_return: dict[str, float] = Field(default_factory=dict)
     hit_rate: dict[str, float] = Field(default_factory=dict)
+    # horizon -> gross profit / gross loss (>1 profitable). Default keeps old
+    # persisted reports loadable. Approved CONTRACT §9 extension.
+    profit_factor: dict[str, float] = Field(default_factory=dict)
     confidence_return_corr: float = 0.0
 
 

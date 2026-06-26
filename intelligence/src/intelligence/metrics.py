@@ -46,15 +46,26 @@ def compute_metrics(
 ) -> Metrics:
     mean_return: dict[str, float] = {}
     hit_rate: dict[str, float] = {}
+    profit_factor: dict[str, float] = {}
     for h in horizons:
-        vals = [r.returns.get(h) for r in records]
-        vals = [v for v in vals if v is not None]
+        vals = [v for v in (r.returns.get(h) for r in records) if v is not None]
         if vals:
-            mean_return[h] = float(np.mean(vals))
-            hit_rate[h] = float(np.mean([1.0 if v > 0 else 0.0 for v in vals]))
+            arr = np.asarray(vals, dtype=float)
+            mean_return[h] = float(arr.mean())
+            hit_rate[h] = float((arr > 0).mean())
+            gross_profit = float(arr[arr > 0].sum())
+            gross_loss = float(-arr[arr < 0].sum())
+            # >1 profitable; 999.0 sentinel when there are gains but no losses
+            # (avoids a JSON-invalid inf); 0.0 when no data.
+            profit_factor[h] = (
+                gross_profit / gross_loss
+                if gross_loss > 0
+                else (999.0 if gross_profit > 0 else 0.0)
+            )
         else:
             mean_return[h] = 0.0
             hit_rate[h] = 0.0
+            profit_factor[h] = 0.0
 
     pairs = [
         (r.confidence, r.returns.get(primary_horizon))
@@ -68,6 +79,7 @@ def compute_metrics(
         sample_size=len(records),
         mean_return=mean_return,
         hit_rate=hit_rate,
+        profit_factor=profit_factor,
         confidence_return_corr=corr,
     )
 

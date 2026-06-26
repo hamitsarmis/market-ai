@@ -27,6 +27,18 @@ def test_compute_metrics_mean_hit_and_corr():
     assert m.confidence_return_corr == pytest.approx(1.0)
 
 
+def test_profit_factor():
+    records = [
+        ReturnRecord(confidence=0.5, returns={"1h": 0.02}),
+        ReturnRecord(confidence=0.5, returns={"1h": 0.04}),
+        ReturnRecord(confidence=0.5, returns={"1h": -0.03}),
+    ]
+    # gross profit 0.06 / gross loss 0.03 = 2.0
+    assert compute_metrics(records).profit_factor["1h"] == pytest.approx(2.0)
+    # all winners, no losers -> sentinel 999.0 (not JSON-invalid inf)
+    assert compute_metrics([ReturnRecord(0.5, {"1h": 0.01})]).profit_factor["1h"] == 999.0
+
+
 def test_compute_metrics_skips_none_returns():
     records = [
         ReturnRecord(confidence=0.5, returns={"1h": None}),

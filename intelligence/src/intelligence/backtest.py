@@ -156,10 +156,12 @@ def _fmt_metrics(m: Metrics) -> str:
     horizons = ["5m", "15m", "1h", "4h"]
     mr = "  ".join(f"{h}:{m.mean_return.get(h, 0.0) * 100:+.2f}%" for h in horizons)
     hr = "  ".join(f"{h}:{m.hit_rate.get(h, 0.0) * 100:4.0f}%" for h in horizons)
+    pf = "  ".join(f"{h}:{m.profit_factor.get(h, 0.0):.2f}" for h in horizons)
     return (
         f"    n={m.sample_size}  corr(conf,ret)={m.confidence_return_corr:+.2f}\n"
         f"    mean  {mr}\n"
-        f"    hit   {hr}"
+        f"    hit   {hr}\n"
+        f"    PF    {pf}"
     )
 
 

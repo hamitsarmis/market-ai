@@ -108,6 +108,7 @@ client from it.
 - `BacktestRun`: `id`, `created_at`, `params` (dict), `dataset_ref`
 - `BacktestReport`: `run_id`, `by_event_type: dict[event_type → Metrics]`, `overall: Metrics`
 - `Metrics`: `sample_size`, `mean_return` (horizon→float), `hit_rate` (horizon→float),
+  `profit_factor` (horizon→float; gross profit ÷ gross loss, >1 profitable),
   `confidence_return_corr` (float)
 
 ## 10. Data model (Postgres + pgvector)
