@@ -1,12 +1,16 @@
 import { useEffect, useState, type ReactNode } from "react";
 
 import { BacktestViewer } from "./components/BacktestViewer";
+import { LiveTrading } from "./components/LiveTrading";
 import { SignalFeed } from "./components/SignalFeed";
 
-type Tab = "live" | "backtest";
+type Tab = "live" | "trading" | "backtest";
 
 function tabFromHash(): Tab {
-  return typeof window !== "undefined" && window.location.hash === "#backtest" ? "backtest" : "live";
+  const h = typeof window !== "undefined" ? window.location.hash : "";
+  if (h === "#backtest") return "backtest";
+  if (h === "#trading") return "trading";
+  return "live";
 }
 
 export default function App() {
@@ -19,7 +23,7 @@ export default function App() {
   }, []);
 
   const select = (t: Tab) => {
-    window.location.hash = t === "backtest" ? "#backtest" : "";
+    window.location.hash = t === "live" ? "" : `#${t}`;
     setTab(t);
   };
 
@@ -35,6 +39,9 @@ export default function App() {
             <TabButton active={tab === "live"} onClick={() => select("live")}>
               Live feed
             </TabButton>
+            <TabButton active={tab === "trading"} onClick={() => select("trading")}>
+              Live trading
+            </TabButton>
             <TabButton active={tab === "backtest"} onClick={() => select("backtest")}>
               Backtest
             </TabButton>
@@ -42,7 +49,7 @@ export default function App() {
         </div>
       </header>
       <main className="mx-auto max-w-7xl px-4 py-4">
-        {tab === "live" ? <SignalFeed /> : <BacktestViewer />}
+        {tab === "live" ? <SignalFeed /> : tab === "trading" ? <LiveTrading /> : <BacktestViewer />}
       </main>
     </div>
   );

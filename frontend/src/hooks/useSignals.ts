@@ -6,7 +6,9 @@ import { WS_SIGNALS_URL } from "../config";
 export type WsStatus = "connecting" | "open" | "closed";
 
 // Seeds from GET /signals, then keeps a live map current from /ws/signals.
-export function useSignals() {
+export function useSignals(opts?: { state?: string; limit?: number }) {
+  const stateFilter = opts?.state;
+  const limit = opts?.limit ?? 200;
   const [byId, setById] = useState<Map<string, Signal>>(new Map());
   const [status, setStatus] = useState<WsStatus>("connecting");
   const [error, setError] = useState<string | null>(null);
@@ -22,13 +24,13 @@ export function useSignals() {
   useEffect(() => {
     const ctrl = new AbortController();
     api
-      .listSignals({ limit: 200 }, ctrl.signal)
+      .listSignals({ limit, ...(stateFilter ? { state: stateFilter } : {}) }, ctrl.signal)
       .then((sigs) => setById(new Map(sigs.map((s) => [s.id, s]))))
       .catch((e) => {
         if (!ctrl.signal.aborted) setError(String(e));
       });
     return () => ctrl.abort();
-  }, []);
+  }, [stateFilter, limit]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -46,7 +48,9 @@ export function useSignals() {
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data) as SignalSocketMessage;
-          if (msg.type === "signal.created" || msg.type === "signal.updated") upsert(msg.signal);
+          if (msg.type === "signal.created" || msg.type === "signal.updated") {
+            if (!stateFilter || msg.signal.state === stateFilter) upsert(msg.signal);
+          }
         } catch {
           /* ignore non-JSON frames */
         }
@@ -67,7 +71,7 @@ export function useSignals() {
       if (timer) clearTimeout(timer);
       ws?.close();
     };
-  }, [upsert]);
+  }, [upsert, stateFilter]);
 
   const signals = [...byId.values()].sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
   return { signals, status, error };
