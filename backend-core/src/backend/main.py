@@ -25,6 +25,23 @@ from .settings import Settings, get_settings
 logger = logging.getLogger("backend.main")
 
 
+def _configure_logging(level: str) -> None:
+    """Make the app + intelligence loggers visible at the configured level.
+
+    Without this the root logger defaults to WARNING and the live-loop INFO lines
+    (ingestion started, prefilter summaries, interpretations) are swallowed.
+    """
+    logging.basicConfig(
+        level=level.upper(),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    for name in ("backend", "intelligence"):
+        logging.getLogger(name).setLevel(level.upper())
+    # keep the per-request HTTP client chatter out of the way
+    for noisy in ("httpx", "httpcore"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
 async def _start_ingestion(app: FastAPI, settings: Settings) -> None:
     # The claude_code interpreter uses the Claude Code subscription (no API key);
     # only the "api" backend needs ANTHROPIC_API_KEY.
@@ -76,6 +93,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    _configure_logging(settings.log_level)
     app = FastAPI(title="Market AI — backend-core", version="0.1.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,

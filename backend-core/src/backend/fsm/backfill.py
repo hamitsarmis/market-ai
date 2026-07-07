@@ -29,6 +29,20 @@ logger = logging.getLogger("backend.backfill")
 _SETTLE_DEFAULT = HORIZON_SECONDS["4h"] + 300  # 4h + a small buffer
 
 
+def _is_permanent_price_error(exc: Exception) -> bool:
+    """True for a client (4xx) error from the price feed — e.g. Binance 400 for a
+    delisted/unknown symbol. These never succeed on retry, so we mark the signal
+    instead of re-selecting (and re-logging) it every cycle."""
+    import httpx
+
+    resp = getattr(exc, "response", None)
+    return (
+        isinstance(exc, httpx.HTTPStatusError)
+        and resp is not None
+        and 400 <= resp.status_code < 500
+    )
+
+
 class OutcomeBackfiller:
     def __init__(
         self,
@@ -52,15 +66,36 @@ class OutcomeBackfiller:
         cutoff = now - timedelta(seconds=self.settle_seconds)
         signals = await self.repo.signals_for_outcome(created_before=cutoff, limit=self.batch)
         done = 0
+        skipped = 0
         for signal in signals:
             try:
                 await self._backfill_one(signal, now)
                 done += 1
             except Exception as exc:
-                logger.warning("backfill failed for %s: %s", signal.id, exc)
-        if done:
-            logger.info("backfilled %d signal outcomes", done)
+                if _is_permanent_price_error(exc):
+                    # delisted/unknown symbol: mark so it leaves the queue for good
+                    await self._mark_no_price(signal, now)
+                    skipped += 1
+                    logger.debug(
+                        "backfill skipped %s (%s): no price data", signal.id, signal.instrument
+                    )
+                else:
+                    logger.warning("backfill failed for %s: %s", signal.id, exc)
+        if done or skipped:
+            logger.info("backfilled %d outcomes, marked %d with no price data", done, skipped)
         return done
+
+    async def _mark_no_price(self, signal, now: datetime) -> None:
+        """Write a non-null sentinel outcome so ``signals_for_outcome`` (outcome IS
+        NULL) never re-selects this signal — its symbol has no price history."""
+        await self.repo.update_signal(
+            signal.model_copy(
+                update={
+                    "outcome": {"error": "no_price_data", "instrument": signal.instrument},
+                    "updated_at": now,
+                }
+            )
+        )
 
     async def _backfill_one(self, signal, now: datetime) -> None:
         t0 = signal.created_at

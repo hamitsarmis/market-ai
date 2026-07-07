@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     # API
     cors_origins: list[str] = ["*"]
 
+    # Log level for the app loggers (backend.*, intelligence.*). INFO surfaces the
+    # live loop: "ingestion started", prefilter summaries, interpretations,
+    # TRADE_SIGNALs. Set DEBUG to see every individual prefilter drop.
+    log_level: str = "INFO"
+
     # Run the live ingestion->FSM pipeline on startup. Off in tests/CI or when no
     # ANTHROPIC_API_KEY is present.
     enable_ingestion: bool = False

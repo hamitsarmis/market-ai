@@ -78,6 +78,7 @@ class Orchestrator:
         self.schedule_confirmation = schedule_confirmation
         self.default_instrument = default_instrument
         self.prefilter = prefilter
+        self._drops = 0
         self._tasks: set[asyncio.Task] = set()
 
     # --- broadcast helper --------------------------------------------------
@@ -196,8 +197,12 @@ class Orchestrator:
             if self.prefilter is not None:
                 reason = self.prefilter(news)
                 if reason is not None:  # dropped cheaply, before any LLM call
-                    logger.info("prefilter dropped %s (%s): %s", news.id, reason, news.title)
+                    self._drops += 1
+                    logger.debug("prefilter dropped %s (%s): %s", news.id, reason, news.title)
+                    if self._drops % 20 == 0:
+                        logger.info("prefilter: %d non-candidate items dropped so far", self._drops)
                     continue
+                logger.info("prefilter passed -> interpreting %s: %s", news.id, news.title)
             self._spawn(self._safe_handle(news))
 
     async def _safe_handle(self, news: NewsEvent) -> None:
