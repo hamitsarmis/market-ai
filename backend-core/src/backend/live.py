@@ -17,6 +17,22 @@ def build_anthropic_client(settings):
     return anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
 
+def build_interpret_fn(settings, *, client=None):
+    """Pick the interpreter backend. ``claude_code`` runs through the Claude Code
+    CLI (subscription, no API key); ``api`` uses the paid Anthropic API."""
+    if settings.interpreter == "claude_code":
+        from intelligence.interpreter_cli import interpret_via_claude_code
+
+        return lambda news: interpret_via_claude_code(
+            news, model=settings.live_model, claude_bin=settings.claude_bin
+        )
+
+    from intelligence.interpreter import interpret
+
+    client = client or build_anthropic_client(settings)
+    return lambda news: interpret(news, model=settings.live_model, client=client)
+
+
 def build_orchestrator(
     settings,
     repo,
@@ -27,24 +43,27 @@ def build_orchestrator(
 ):
     from intelligence.config import load_policy
     from intelligence.embeddings import get_embedder
-    from intelligence.interpreter import interpret
+    from intelligence.prefilter import NewsPreFilter
 
     from .adapters.price import make_price_feed
     from .analog import AnalogEnricher
     from .fsm.orchestrator import Orchestrator
 
-    client = client or build_anthropic_client(settings)
     policy = load_policy(settings.policy_path)
     embedder = get_embedder(settings.embedding_backend, dim=settings.embedding_dim)
+    # Gate the (expensive) interpreter: only candidate headlines reach the LLM, so
+    # the firehose can't exhaust the plan quota. Recall-oriented; tunable.
+    prefilter = NewsPreFilter()
     return Orchestrator(
         repo,
         make_price_feed(settings),
         policy,
-        interpret_fn=lambda news: interpret(news, model=settings.live_model, client=client),
+        interpret_fn=build_interpret_fn(settings, client=client),
         analog_fn=AnalogEnricher(repo, embedder).enrich,
         broadcaster=broadcaster,
         poll_interval=settings.news_poll_interval_s,
         schedule_confirmation=schedule_confirmation,
+        prefilter=prefilter.check,
     )
 
 

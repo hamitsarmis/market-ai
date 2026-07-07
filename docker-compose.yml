@@ -27,6 +27,15 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://market:market@postgres:5432/market}
+      MARKET_AI_INTERPRETER: ${MARKET_AI_INTERPRETER:-api}
+      MARKET_AI_CLAUDE_BIN: claude
+      HOME: /root
+    volumes:
+      # Claude Code subscription auth for the "claude_code" interpreter backend.
+      # Only the token file is mounted (read-only) — not the whole ~/.claude — so
+      # history/sessions stay private and the container keeps its own writable
+      # /root/.claude. If auth goes stale after long idle: `docker compose restart backend`.
+      - ${HOME}/.claude/.credentials.json:/root/.claude/.credentials.json:ro
     depends_on:
       postgres:
         condition: service_healthy

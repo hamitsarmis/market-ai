@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,7 +19,14 @@ class Settings(BaseSettings):
     # Database (async driver)
     database_url: str = "postgresql+asyncpg://market:market@postgres:5432/market"
 
-    # Anthropic interpreter
+    # Interpreter backend: "api" calls the paid Anthropic API; "claude_code" shells
+    # out to the Claude Code CLI (`claude -p`), so interpretation is covered by the
+    # Claude Code subscription instead of per-API-call billing. Aliased to the same
+    # env var the intelligence library reads.
+    interpreter: str = Field(default="api", validation_alias="MARKET_AI_INTERPRETER")
+    claude_bin: str = Field(default="claude", validation_alias="MARKET_AI_CLAUDE_BIN")
+
+    # Anthropic interpreter (used only when interpreter == "api")
     anthropic_api_key: str | None = None
     live_model: str = "claude-haiku-4-5-20251001"
     backtest_model: str = "claude-sonnet-4-6"

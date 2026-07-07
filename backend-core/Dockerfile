@@ -9,6 +9,18 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
+# Node.js + the Claude Code CLI. The "claude_code" interpreter backend shells out
+# to `claude -p`, so interpretation is covered by the mounted Claude Code
+# subscription (see the backend volume in docker-compose.yml) instead of the paid
+# Anthropic API. Harmless when interpreter=api (the CLI just goes unused).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates gnupg \
+    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && npm install -g @anthropic-ai/claude-code \
+    && apt-get purge -y gnupg && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+
 # Shared read-only docs the library locates at runtime (policy values, contract).
 COPY policy /app/policy
 COPY contract /app/contract

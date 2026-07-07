@@ -26,7 +26,9 @@ logger = logging.getLogger("backend.main")
 
 
 async def _start_ingestion(app: FastAPI, settings: Settings) -> None:
-    if not settings.anthropic_api_key:
+    # The claude_code interpreter uses the Claude Code subscription (no API key);
+    # only the "api" backend needs ANTHROPIC_API_KEY.
+    if settings.interpreter != "claude_code" and not settings.anthropic_api_key:
         logger.warning("ENABLE_INGESTION set but ANTHROPIC_API_KEY missing; ingestion disabled")
         return
     from .adapters.news import make_news_source
@@ -41,7 +43,8 @@ async def _start_ingestion(app: FastAPI, settings: Settings) -> None:
     app.state.ingest_task = asyncio.create_task(orchestrator.run(make_news_source(settings)))
     app.state.backfill_task = asyncio.create_task(backfiller.run())
     logger.info(
-        "ingestion started (news_source_mode=%s, embedder=%s)",
+        "ingestion started (interpreter=%s, news_source_mode=%s, embedder=%s)",
+        settings.interpreter,
         settings.news_source_mode,
         settings.embedding_backend,
     )

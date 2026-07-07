@@ -42,6 +42,9 @@ Broadcaster = Callable[[dict], Awaitable[None]]
 InterpretFn = Callable[[NewsEvent], InterpretedSignal]
 AnalogFn = Callable[[Signal, NewsEvent], Awaitable[Optional[AnalogStats]]]
 ConfirmFn = Callable[[PriceSeries, datetime, str, PolicyConfig], ConfirmationOutcome]
+# Returns None to interpret the item, or a short reason string to drop it (cheaply,
+# before any LLM call). See intelligence.prefilter.NewsPreFilter.
+PreFilterFn = Callable[[NewsEvent], Optional[str]]
 
 
 def _now() -> datetime:
@@ -62,6 +65,7 @@ class Orchestrator:
         poll_interval: float = 5.0,
         schedule_confirmation: bool = True,
         default_instrument: str = "BTCUSDT",
+        prefilter: Optional[PreFilterFn] = None,
     ) -> None:
         self.repo = repo
         self.price_feed = price_feed
@@ -73,6 +77,7 @@ class Orchestrator:
         self.poll_interval = poll_interval
         self.schedule_confirmation = schedule_confirmation
         self.default_instrument = default_instrument
+        self.prefilter = prefilter
         self._tasks: set[asyncio.Task] = set()
 
     # --- broadcast helper --------------------------------------------------
@@ -188,6 +193,11 @@ class Orchestrator:
     async def run(self, news_source: NewsSource) -> None:
         logger.info("orchestrator live loop starting")
         async for news in news_source.stream():
+            if self.prefilter is not None:
+                reason = self.prefilter(news)
+                if reason is not None:  # dropped cheaply, before any LLM call
+                    logger.info("prefilter dropped %s (%s): %s", news.id, reason, news.title)
+                    continue
             self._spawn(self._safe_handle(news))
 
     async def _safe_handle(self, news: NewsEvent) -> None:

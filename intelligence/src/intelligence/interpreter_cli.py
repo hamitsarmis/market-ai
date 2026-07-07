@@ -17,9 +17,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import time
-from typing import Any
 
 from .config import CLAUDE_CODE_BIN, DEFAULT_LIVE_MODEL
 from .contracts import InterpretedSignal, NewsEvent
@@ -66,6 +66,14 @@ def interpret_via_claude_code(
     in a long run should catch and skip (one bad item shouldn't kill the loop).
     """
     cmd = _build_cmd(news, model=model, system=system, claude_bin=claude_bin)
+    # Force subscription auth: if ANTHROPIC_API_KEY / auth token is set, Claude Code
+    # uses API-KEY billing and ignores the claude.ai login — the exact per-call cost
+    # we're avoiding. Strip them so `claude -p` uses the (mounted) Claude Code plan.
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+    }
     started = time.perf_counter()
     try:
         proc = subprocess.run(
@@ -74,6 +82,7 @@ def interpret_via_claude_code(
             text=True,
             timeout=timeout_s,
             stdin=subprocess.DEVNULL,  # `claude -p` also reads stdin; don't block on it
+            env=env,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"claude -p timed out after {timeout_s}s") from exc

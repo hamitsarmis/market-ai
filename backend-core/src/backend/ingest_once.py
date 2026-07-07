@@ -57,9 +57,10 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     settings = get_settings()
-    if not settings.anthropic_api_key:
+    if settings.interpreter == "api" and not settings.anthropic_api_key:
         print(
-            "error: ANTHROPIC_API_KEY is not set. Put it in .env (gitignored) and retry.",
+            "error: ANTHROPIC_API_KEY is not set. Put it in .env (gitignored) and retry, "
+            "or set MARKET_AI_INTERPRETER=claude_code to use the Claude Code subscription.",
             file=sys.stderr,
         )
         return 2
@@ -78,16 +79,15 @@ def main(argv=None) -> int:
 
     from intelligence.config import load_policy
     from intelligence.confirmation import passes_trigger
-    from intelligence.interpreter import interpret
 
-    from .live import build_anthropic_client
+    from .live import build_interpret_fn
 
-    client = build_anthropic_client(settings)
+    interpret_fn = build_interpret_fn(settings)
     print(f"news    : {news.title!r}")
-    print(f"model   : {settings.live_model}")
+    print(f"model   : {settings.live_model}  (interpreter={settings.interpreter})")
 
     started = time.perf_counter()
-    interp = interpret(news, model=settings.live_model, client=client)
+    interp = interpret_fn(news)
     latency_ms = (time.perf_counter() - started) * 1000.0
 
     print(f"latency : {latency_ms:.0f} ms")
@@ -124,7 +124,7 @@ def main(argv=None) -> int:
         )
         print(f"confirm : confirmed={outcome.confirmed}{detail}")
 
-    print("\n✓ ANTHROPIC_API_KEY works and the live interpreter ran end-to-end.")
+    print(f"\n✓ live interpreter ran end-to-end (interpreter={settings.interpreter}).")
     return 0
 
 
