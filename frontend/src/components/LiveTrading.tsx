@@ -1,54 +1,110 @@
 import type { Signal } from "../api/client";
 import { useSignals } from "../hooks/useSignals";
 import { pct } from "../lib/format";
-import { DirectionBadge, EventTypeBadge } from "./Badges";
+import { DirectionBadge } from "./Badges";
 
-// A dry-run "trade" is a signal the FSM confirmed (state TRADE_SIGNAL): price
-// confirmation fired, so the policy says enter. Nothing is actually executed.
-// Entry price + time come from the confirmation; the realized return (once the
-// 4h horizon settles) is the outcome — direction-adjusted into a P&L.
+// Dry-run position netting. TRADE_SIGNAL signals are replayed in time order, one
+// position per instrument:
+//   - no open position        -> open one
+//   - same-direction signal    -> ignore (don't stack / re-enter)
+//   - opposite-direction signal-> close the open position, open the opposite one
+// A closed position's P&L is the direction-adjusted return from its entry price
+// to the reversing signal's price (the real held-period return). Nothing is
+// executed — this is paper only.
+
+type Position = {
+  instrument: string;
+  direction: Signal["direction"];
+  confidence: number;
+  entryPrice: number | null;
+  entryTime: string;
+  entryId: string;
+  title?: string;
+  exitPrice: number | null;
+  exitTime: string | null;
+  open: boolean;
+};
 
 function entryPrice(s: Signal): number | null {
   const p = s.confirmation?.price_at_confirm;
   return typeof p === "number" ? p : null;
 }
 
-function tradeTime(s: Signal): string {
+function sigTime(s: Signal): string {
   return s.confirmation?.confirmed_at ?? s.created_at;
 }
 
-function outcomeAt(s: Signal, h: string): number | null {
-  const o = s.outcome as Record<string, number> | null | undefined;
-  const v = o?.[h];
-  return typeof v === "number" ? v : null;
+function openPosition(s: Signal): Position {
+  return {
+    instrument: s.instrument,
+    direction: s.direction,
+    confidence: s.confidence,
+    entryPrice: entryPrice(s),
+    entryTime: sigTime(s),
+    entryId: s.id,
+    title: s.title || undefined,
+    exitPrice: null,
+    exitTime: null,
+    open: true,
+  };
 }
 
-// Direction-adjusted realized return: a bearish position profits when price falls.
-function pnl(s: Signal, h: string): number | null {
-  const r = outcomeAt(s, h);
-  if (r == null) return null;
-  return s.direction === "bearish" ? -r : r;
+function buildPositions(trades: Signal[]): Position[] {
+  const byInstrument = new Map<string, Signal[]>();
+  for (const t of trades) {
+    const arr = byInstrument.get(t.instrument) ?? [];
+    arr.push(t);
+    byInstrument.set(t.instrument, arr);
+  }
+  const positions: Position[] = [];
+  for (const list of byInstrument.values()) {
+    const ascending = [...list].sort((a, b) => (sigTime(a) < sigTime(b) ? -1 : 1));
+    let current: Position | null = null;
+    for (const s of ascending) {
+      if (!current) {
+        current = openPosition(s);
+      } else if (current.direction === s.direction) {
+        continue; // same direction -> do nothing
+      } else {
+        current.exitPrice = entryPrice(s); // reverse: close then re-open opposite
+        current.exitTime = sigTime(s);
+        current.open = false;
+        positions.push(current);
+        current = openPosition(s);
+      }
+    }
+    if (current) positions.push(current);
+  }
+  return positions.sort((a, b) => (a.entryTime < b.entryTime ? 1 : -1));
 }
 
-// Open (still running) until the 4h horizon has settled into an outcome.
-function isOpen(s: Signal): boolean {
-  return pnl(s, "4h") == null;
+function realizedPnl(p: Position): number | null {
+  if (p.open || p.entryPrice == null || p.exitPrice == null || p.entryPrice === 0) return null;
+  const raw = (p.exitPrice - p.entryPrice) / p.entryPrice;
+  return p.direction === "bearish" ? -raw : raw;
+}
+
+function heldFor(p: Position): string {
+  const start = new Date(p.entryTime).getTime();
+  const end = p.exitTime ? new Date(p.exitTime).getTime() : Date.now();
+  const mins = Math.max(0, Math.round((end - start) / 60000));
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  if (h < 24) return `${h}h ${mins % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
 export function LiveTrading() {
-  // Trades are rare vs the full feed, so seed specifically from state=TRADE_SIGNAL.
   const { signals, status, error } = useSignals({ state: "TRADE_SIGNAL", limit: 500 });
-  const trades = [...signals]
-    .filter((s) => s.state === "TRADE_SIGNAL")
-    .sort((a, b) => (tradeTime(a) < tradeTime(b) ? 1 : -1));
+  const trades = signals.filter((s) => s.state === "TRADE_SIGNAL");
+  const positions = buildPositions(trades);
 
-  const open = trades.filter(isOpen);
-  const results = trades
-    .map((t) => pnl(t, "4h"))
-    .filter((x): x is number => x != null);
-  const wins = results.filter((r) => r > 0).length;
-  const winRate = results.length ? Math.round((wins / results.length) * 100) : null;
-  const avg = results.length ? results.reduce((a, b) => a + b, 0) / results.length : null;
+  const open = positions.filter((p) => p.open);
+  const closed = positions.filter((p) => !p.open);
+  const pnls = closed.map(realizedPnl).filter((x): x is number => x != null);
+  const wins = pnls.filter((r) => r > 0).length;
+  const winRate = pnls.length ? Math.round((wins / pnls.length) * 100) : null;
+  const total = pnls.length ? pnls.reduce((a, b) => a + b, 0) : null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -57,7 +113,7 @@ export function LiveTrading() {
           DRY RUN
         </span>
         <span className="text-slate-400">
-          {trades.length} <span className="text-slate-600">trades</span>
+          {positions.length} <span className="text-slate-600">positions · netted from {trades.length} signals</span>
         </span>
         <span className="text-slate-400">
           {open.length} <span className="text-slate-600">open</span>
@@ -65,12 +121,12 @@ export function LiveTrading() {
         {winRate != null && (
           <span className="text-slate-400">
             win rate <span className="text-slate-200">{winRate}%</span>{" "}
-            <span className="text-slate-600">· 4h · n={results.length}</span>
+            <span className="text-slate-600">· n={pnls.length}</span>
           </span>
         )}
-        {avg != null && (
+        {total != null && (
           <span className="text-slate-400">
-            avg <span className={avg >= 0 ? "text-bull" : "text-bear"}>{pct(avg)}</span>
+            total P&amp;L <span className={total >= 0 ? "text-bull" : "text-bear"}>{pct(total)}</span>
           </span>
         )}
         <span className="ml-auto text-xs text-slate-500">ws {status}</span>
@@ -80,29 +136,29 @@ export function LiveTrading() {
 
       {open.length > 0 && (
         <div>
-          <h3 className="mb-2 text-sm text-slate-300">Open positions ({open.length})</h3>
+          <h3 className="mb-2 text-sm text-slate-300">Open positions ({open.length}) · one per pair</h3>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {open.map((t) => (
-              <OpenCard key={t.id} t={t} />
+            {open.map((p) => (
+              <OpenCard key={p.entryId} p={p} />
             ))}
           </div>
         </div>
       )}
 
       <div>
-        <h3 className="mb-2 text-sm text-slate-300">Trade history</h3>
-        {trades.length === 0 ? (
+        <h3 className="mb-2 text-sm text-slate-300">Position history</h3>
+        {positions.length === 0 ? (
           <div className="rounded-lg border border-slate-800 bg-slate-900/40 p-6 text-sm text-slate-400">
-            No trades yet. A dry-run trade appears here when a signal reaches
-            <span className="text-slate-300"> TRADE_SIGNAL</span> (passes price confirmation).
-            Nothing is actually executed — entries are paper only.
+            No positions yet. One opens when a signal reaches
+            <span className="text-slate-300"> TRADE_SIGNAL</span>; an opposite-direction signal
+            reverses it, a same-direction one is ignored. Paper only — nothing is executed.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
               <thead>
                 <tr className="text-left text-slate-400">
-                  {["time", "pair", "direction", "entry", "conf", "event", "1h", "4h", "status", "id"].map(
+                  {["entry time", "pair", "direction", "entry", "exit", "held", "P&L", "status", "id"].map(
                     (h) => (
                       <th key={h} className="py-2 pr-4 font-normal">
                         {h}
@@ -112,8 +168,8 @@ export function LiveTrading() {
                 </tr>
               </thead>
               <tbody>
-                {trades.map((t) => (
-                  <TradeRow key={t.id} t={t} />
+                {positions.map((p) => (
+                  <PositionRow key={p.entryId} p={p} />
                 ))}
               </tbody>
             </table>
@@ -124,62 +180,56 @@ export function LiveTrading() {
   );
 }
 
-function OpenCard({ t }: { t: Signal }) {
-  const entry = entryPrice(t);
+function OpenCard({ p }: { p: Position }) {
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
       <div className="flex items-center justify-between">
-        <span className="font-mono text-sm text-slate-100">{t.instrument}</span>
-        <DirectionBadge direction={t.direction} />
+        <span className="font-mono text-sm text-slate-100">{p.instrument}</span>
+        <DirectionBadge direction={p.direction} />
       </div>
       <div className="text-xs text-slate-400">
-        entry <span className="font-mono text-slate-200">{entry ?? "—"}</span>
-        <span className="text-slate-600"> · conf {Math.round(t.confidence * 100)}%</span>
+        entry <span className="font-mono text-slate-200">{p.entryPrice ?? "—"}</span>
+        <span className="text-slate-600"> · conf {Math.round(p.confidence * 100)}%</span>
       </div>
       <div className="text-xs text-slate-500">
-        {new Date(tradeTime(t)).toLocaleString()} · running
+        {new Date(p.entryTime).toLocaleString()} · held {heldFor(p)}
       </div>
-      {t.title && (
-        <div className="truncate text-xs text-slate-500" title={t.title}>
-          {t.title}
+      {p.title && (
+        <div className="truncate text-xs text-slate-500" title={p.title}>
+          {p.title}
         </div>
       )}
     </div>
   );
 }
 
-function TradeRow({ t }: { t: Signal }) {
-  const entry = entryPrice(t);
-  const open = isOpen(t);
+function PositionRow({ p }: { p: Position }) {
+  const pl = realizedPnl(p);
   return (
     <tr className="border-t border-slate-800 text-slate-300">
-      <td className="whitespace-nowrap py-2 pr-4" title={t.title || undefined}>
-        {new Date(tradeTime(t)).toLocaleString()}
+      <td className="whitespace-nowrap py-2 pr-4" title={p.title || undefined}>
+        {new Date(p.entryTime).toLocaleString()}
       </td>
-      <td className="py-2 pr-4 font-mono text-slate-200">{t.instrument}</td>
+      <td className="py-2 pr-4 font-mono text-slate-200">{p.instrument}</td>
       <td className="py-2 pr-4">
-        <DirectionBadge direction={t.direction} />
+        <DirectionBadge direction={p.direction} />
       </td>
-      <td className="py-2 pr-4 font-mono">{entry ?? "—"}</td>
-      <td className="py-2 pr-4">{Math.round(t.confidence * 100)}%</td>
+      <td className="py-2 pr-4 font-mono">{p.entryPrice ?? "—"}</td>
+      <td className="py-2 pr-4 font-mono">{p.exitPrice ?? "—"}</td>
+      <td className="py-2 pr-4 text-slate-400">{heldFor(p)}</td>
+      {pl == null ? (
+        <td className="py-2 pr-4 text-slate-600">—</td>
+      ) : (
+        <td className={`py-2 pr-4 ${pl >= 0 ? "text-bull" : "text-bear"}`}>{pct(pl)}</td>
+      )}
       <td className="py-2 pr-4">
-        <EventTypeBadge eventType={t.event_type} />
-      </td>
-      <PnlCell v={pnl(t, "1h")} />
-      <PnlCell v={pnl(t, "4h")} />
-      <td className="py-2 pr-4">
-        {open ? (
+        {p.open ? (
           <span className="text-amber-300">open</span>
         ) : (
           <span className="text-slate-500">closed</span>
         )}
       </td>
-      <td className="py-2 pr-4 font-mono text-[10px] text-slate-500">{t.id.slice(0, 8)}</td>
+      <td className="py-2 pr-4 font-mono text-[10px] text-slate-500">{p.entryId.slice(0, 8)}</td>
     </tr>
   );
-}
-
-function PnlCell({ v }: { v: number | null }) {
-  if (v == null) return <td className="py-2 pr-4 text-slate-600">—</td>;
-  return <td className={`py-2 pr-4 ${v >= 0 ? "text-bull" : "text-bear"}`}>{pct(v)}</td>;
 }
