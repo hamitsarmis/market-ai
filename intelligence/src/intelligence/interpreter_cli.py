@@ -1,0 +1,116 @@
+"""Claude Code interpreter backend: NewsEvent → InterpretedSignal via `claude -p`.
+
+Same contract as ``intelligence.interpreter.interpret``, but runs the model
+through the Claude Code CLI in headless mode instead of the paid Anthropic API,
+so interpretation is covered by the user's Claude Code subscription rather than
+per-API-call billing. The flat schema (CONTRACT §2) is enforced with the CLI's
+``--json-schema`` structured-output flag; we read the validated result from the
+envelope's ``structured_output`` field.
+
+Cost note (measured): each headless call carries ~13k tokens of Claude Code
+system context — roughly 10x the direct API call. A pre-filter
+(``intelligence.prefilter``) MUST gate this so the news firehose doesn't exhaust
+the plan quota. See the project memory 'interpretation-via-claude-code-not-api'.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+import time
+from typing import Any
+
+from .config import CLAUDE_CODE_BIN, DEFAULT_LIVE_MODEL
+from .contracts import InterpretedSignal, NewsEvent
+from .interpreter import SYSTEM_PROMPT, _format_news
+
+logger = logging.getLogger("intelligence.interpreter_cli")
+
+
+def _build_cmd(
+    news: NewsEvent, *, model: str, system: str, claude_bin: str
+) -> list[str]:
+    """Assemble the ``claude -p`` command. ``--json-schema`` takes INLINE JSON
+    (not a file path); the flat InterpretedSignal schema drives structured output.
+    """
+    schema = json.dumps(InterpretedSignal.model_json_schema())
+    return [
+        claude_bin,
+        "-p",
+        _format_news(news),
+        "--system-prompt",
+        system,
+        # Drop Claude Code's dynamic context (git status, dir listing, …); we only
+        # want the interpreter persona. The base scaffold still costs ~13k tokens.
+        "--exclude-dynamic-system-prompt-sections",
+        "--json-schema",
+        schema,
+        "--model",
+        model,
+        "--output-format",
+        "json",
+    ]
+
+
+def interpret_via_claude_code(
+    news: NewsEvent,
+    *,
+    model: str = DEFAULT_LIVE_MODEL,
+    system: str = SYSTEM_PROMPT,
+    timeout_s: float = 90.0,
+    claude_bin: str = CLAUDE_CODE_BIN,
+) -> InterpretedSignal:
+    """Interpret one news event into a flat InterpretedSignal via the Claude Code
+    CLI. Raises on non-zero exit, timeout, or missing structured output — callers
+    in a long run should catch and skip (one bad item shouldn't kill the loop).
+    """
+    cmd = _build_cmd(news, model=model, system=system, claude_bin=claude_bin)
+    started = time.perf_counter()
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            stdin=subprocess.DEVNULL,  # `claude -p` also reads stdin; don't block on it
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"claude -p timed out after {timeout_s}s") from exc
+    latency_ms = (time.perf_counter() - started) * 1000.0
+
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"claude -p failed (exit {proc.returncode}): {proc.stderr.strip()[:400]}"
+        )
+
+    try:
+        envelope = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"claude -p returned non-JSON output: {proc.stdout.strip()[:400]}"
+        ) from exc
+
+    data = envelope.get("structured_output")
+    if data is None:  # fall back to the result string if the field is absent
+        result = envelope.get("result")
+        if isinstance(result, str):
+            try:
+                data = json.loads(result)
+            except json.JSONDecodeError:
+                data = None
+    if not isinstance(data, dict):
+        raise ValueError("claude -p returned no structured_output to interpret.")
+
+    signal = InterpretedSignal.model_validate(data)
+    logger.info(
+        "interpret(claude_code) model=%s latency_ms=%.0f cost_usd=%.4f "
+        "event_type=%s direction=%s confidence=%.2f",
+        model,
+        latency_ms,
+        float(envelope.get("total_cost_usd") or 0.0),
+        signal.event_type,
+        signal.direction,
+        signal.confidence,
+    )
+    return signal

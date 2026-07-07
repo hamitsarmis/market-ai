@@ -19,6 +19,13 @@ from pydantic import BaseModel, Field
 DEFAULT_LIVE_MODEL = os.environ.get("MARKET_AI_LIVE_MODEL", "claude-haiku-4-5-20251001")
 DEFAULT_BACKTEST_MODEL = os.environ.get("MARKET_AI_BACKTEST_MODEL", "claude-sonnet-4-6")
 
+# Interpreter backend: "api" calls the paid Anthropic API (anthropic SDK);
+# "claude_code" shells out to the Claude Code CLI (`claude -p`), so interpretation
+# is covered by the Claude Code subscription instead of per-API-call billing.
+DEFAULT_INTERPRETER = os.environ.get("MARKET_AI_INTERPRETER", "api")
+# Path/name of the Claude Code CLI used by the "claude_code" backend.
+CLAUDE_CODE_BIN = os.environ.get("MARKET_AI_CLAUDE_BIN", "claude")
+
 POLICY_FILENAME = "confirmation-policy.yaml"
 
 
