@@ -95,6 +95,8 @@ class Orchestrator:
         signal = Signal(
             id=uuid4(),
             news_event_id=news.id,
+            title=news.title,
+            url=news.url,
             instrument=news.symbols[0] if news.symbols else self.default_instrument,
             direction="neutral",
             confidence=0.0,

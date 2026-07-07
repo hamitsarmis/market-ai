@@ -16,6 +16,23 @@ export function SignalCard({ signal }: { signal: Signal }) {
         <StateBadge state={signal.state} />
       </div>
 
+      {signal.title &&
+        (signal.url ? (
+          <a
+            href={signal.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={signal.title}
+            className="block truncate text-sm text-sky-300 hover:text-sky-200 hover:underline"
+          >
+            {signal.title}
+          </a>
+        ) : (
+          <span title={signal.title} className="block truncate text-sm text-slate-300">
+            {signal.title}
+          </span>
+        ))}
+
       <div className="flex flex-wrap items-center gap-2">
         <DirectionBadge direction={signal.direction} />
         <EventTypeBadge eventType={signal.event_type} />

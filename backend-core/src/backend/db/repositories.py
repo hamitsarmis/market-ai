@@ -88,10 +88,12 @@ def _signal_values(sig: Signal) -> dict:
     )
 
 
-def _to_signal(row: SignalRow) -> Signal:
+def _to_signal(row: SignalRow, *, title: str = "", url: Optional[str] = None) -> Signal:
     return Signal(
         id=row.id,
         news_event_id=row.news_event_id,
+        title=title or "",
+        url=url,
         instrument=row.instrument,
         direction=row.direction,
         confidence=row.confidence,
@@ -244,10 +246,21 @@ class SqlAlchemyRepository:
     async def get_signal(self, signal_id: UUID) -> Optional[Signal]:
         async with self._sm() as session:
             row = await session.get(SignalRow, signal_id)
-            return _to_signal(row) if row else None
+            if row is None:
+                return None
+            news = await session.get(NewsEventRow, row.news_event_id)
+            return _to_signal(
+                row,
+                title=news.title if news else "",
+                url=news.url if news else None,
+            )
 
     async def list_signals(self, *, state=None, event_type=None, instrument=None, limit=100):
-        stmt = select(SignalRow)
+        # LEFT JOIN news_events so each signal carries its headline + source url for
+        # the dashboard card (denormalized on read; not stored on the signal row).
+        stmt = select(SignalRow, NewsEventRow.title, NewsEventRow.url).outerjoin(
+            NewsEventRow, SignalRow.news_event_id == NewsEventRow.id
+        )
         if state is not None:
             stmt = stmt.where(SignalRow.state == state)
         if event_type is not None:
@@ -256,8 +269,8 @@ class SqlAlchemyRepository:
             stmt = stmt.where(SignalRow.instrument == instrument)
         stmt = stmt.order_by(SignalRow.created_at.desc()).limit(limit)
         async with self._sm() as session:
-            rows = (await session.execute(stmt)).scalars().all()
-        return [_to_signal(r) for r in rows]
+            rows = (await session.execute(stmt)).all()
+        return [_to_signal(sig, title=title or "", url=url) for (sig, title, url) in rows]
 
     async def signals_for_outcome(self, *, created_before: datetime, limit: int = 100):
         stmt = (

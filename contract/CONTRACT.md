@@ -54,6 +54,8 @@ The LLM returns exactly this (tool use / JSON schema). **No nested objects**
 |-------|------|
 | `id` | uuid |
 | `news_event_id` | str |
+| `title` | str | news headline (denormalized from NewsEvent for display) |
+| `url` | str \| null | link to the source article (denormalized from NewsEvent) |
 | `instrument` | str |
 | `direction` | `"bullish" \| "bearish" \| "neutral"` |
 | `confidence` | float |

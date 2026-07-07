@@ -480,6 +480,22 @@
             "type": "string",
             "title": "News Event Id"
           },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
           "instrument": {
             "type": "string",
             "title": "Instrument"

@@ -213,6 +213,13 @@ export interface components {
             id: string;
             /** News Event Id */
             news_event_id: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /** Url */
+            url?: string | null;
             /** Instrument */
             instrument: string;
             /**

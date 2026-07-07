@@ -92,6 +92,10 @@ class ConfirmationResult(BaseModel):
 class Signal(BaseModel):
     id: UUID
     news_event_id: str
+    # Denormalized from the source NewsEvent for display (the dashboard card shows
+    # the headline as a link). Populated on read/live; not stored on the signal row.
+    title: str = ""
+    url: Optional[str] = None
     instrument: str
     direction: Direction
     confidence: float
