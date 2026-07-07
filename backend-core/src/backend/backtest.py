@@ -43,6 +43,8 @@ def build_run(
             "model": model,
             "primary_horizon": primary_horizon,
             "policy": policy.model_dump(),
+            "dataset_start": result.dataset_start.isoformat() if result.dataset_start else None,
+            "dataset_end": result.dataset_end.isoformat() if result.dataset_end else None,
             "counts": {
                 "events": result.n_events,
                 "triggered": result.n_triggered,

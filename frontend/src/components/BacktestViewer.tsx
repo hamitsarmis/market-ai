@@ -17,6 +17,15 @@ function runCounts(run: BacktestRun | undefined): Counts | undefined {
   return (params?.["counts"] as Counts | undefined) ?? undefined;
 }
 
+function runDateRange(run: BacktestRun | undefined): string | null {
+  const params = run?.params as Record<string, unknown> | null | undefined;
+  const start = params?.["dataset_start"] as string | undefined;
+  const end = params?.["dataset_end"] as string | undefined;
+  if (!start || !end) return null;
+  const fmt = (s: string) => new Date(s).toLocaleString();
+  return `${fmt(start)} → ${fmt(end)}`;
+}
+
 export function BacktestViewer() {
   const { runs, loading, error } = useBacktestRuns();
   const [selected, setSelected] = useState<string | null>(null);
@@ -29,6 +38,7 @@ export function BacktestViewer() {
 
   const selectedRun = runs.find((r) => r.id === selected);
   const counts = runCounts(selectedRun);
+  const dateRange = runDateRange(selectedRun);
 
   if (loading) return <div className="text-sm text-slate-400">Loading runs…</div>;
   if (error) return <div className="text-sm text-bear">Failed to load runs: {error}</div>;
@@ -59,6 +69,11 @@ export function BacktestViewer() {
           <div className="flex flex-col gap-5">
             <div>
               <div className="text-sm text-slate-300">{selectedRun?.dataset_ref}</div>
+              {dateRange && (
+                <div className="text-xs text-slate-400">
+                  <span className="text-slate-500">dataset:</span> {dateRange}
+                </div>
+              )}
               {counts && (
                 <div className="text-xs text-slate-500">
                   {counts.events ?? "—"} events · {counts.triggered ?? "—"} triggered ·{" "}

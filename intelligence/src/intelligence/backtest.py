@@ -20,6 +20,7 @@ import json
 import logging
 import sys
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Callable, Optional, Sequence
 from uuid import uuid4
 
@@ -46,6 +47,9 @@ class BacktestResult:
     n_triggered: int
     n_confirmed: int
     n_skipped_no_price: int
+    # Time span the news dataset covers (min/max event time); None if unknown.
+    dataset_start: Optional[datetime] = None
+    dataset_end: Optional[datetime] = None
 
 
 def _default_interpret_fn(model: Optional[str]) -> InterpretFn:
@@ -120,6 +124,12 @@ def run_backtest_full(
                 ReturnRecord(signal.confidence, conf_adj, signal.event_type)
             )
 
+    event_times = [
+        t for t in ((e.published_at or e.received_at) for e in news_list) if t is not None
+    ]
+    dataset_start = min(event_times) if event_times else None
+    dataset_end = max(event_times) if event_times else None
+
     run_id = uuid4()
     raw_report = BacktestReport(
         run_id=run_id,
@@ -138,6 +148,8 @@ def run_backtest_full(
         n_triggered=n_triggered,
         n_confirmed=n_confirmed,
         n_skipped_no_price=n_skipped,
+        dataset_start=dataset_start,
+        dataset_end=dataset_end,
     )
 
 
