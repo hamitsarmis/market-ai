@@ -53,3 +53,37 @@ def test_max_hold_truncates_window():
 def test_degenerate_inputs():
     assert simulate_tp_sl([], 100.0, "bullish", tp=0.01, sl=0.01, max_hold_bars=5).reason == "time"
     assert simulate_tp_sl([Bar(1, 1, 1)], 100.0, "neutral", tp=0.01, sl=0.01, max_hold_bars=5).ret == 0.0
+
+
+from intelligence.tp_sl import simulate_trailing  # noqa: E402
+
+
+def test_trailing_exits_on_retrace_from_peak():
+    # bar1: peak +1.0% (high 101), low 100.8 → only 0.2% retrace, no exit.
+    # bar2: low 100.4 → 0.6% retrace from the 1.0% peak ≥ trail 0.5% → exit.
+    bars = [Bar(high=101.0, low=100.8, close=100.9), Bar(high=100.9, low=100.4, close=100.5)]
+    r = simulate_trailing(bars, 100.0, "bullish", trail=0.005, max_hold_bars=10)
+    assert r.reason == "trail"
+    assert abs(r.ret - 0.005) < 1e-9 and r.bars_held == 2  # peak 1.0% - trail 0.5%
+
+
+def test_trailing_time_exit_when_never_retraces():
+    bars = [Bar(high=100.3, low=100.0, close=100.2), Bar(high=100.6, low=100.25, close=100.5)]
+    r = simulate_trailing(bars, 100.0, "bullish", trail=0.02, max_hold_bars=10)
+    assert r.reason == "time" and r.ret == (100.5 - 100.0) / 100.0
+
+
+def test_trailing_arm_delays_activation():
+    # bar1: peak +0.3% (<arm 0.5%) then dips to -0.5% — trailing NOT armed, so the dip
+    # is ignored (an unarmed trail would have exited here). bar2 peaks +1.0% (arms) with
+    # low 100.9 → only 0.1% retrace < trail 0.2% → time exit. Proves arm suppressed bar1.
+    bars = [Bar(high=100.3, low=99.5, close=100.0), Bar(high=101.0, low=100.9, close=100.95)]
+    r = simulate_trailing(bars, 100.0, "bullish", trail=0.002, max_hold_bars=10, arm=0.005)
+    assert r.reason == "time"
+
+
+def test_trailing_short_mirrors():
+    # bearish: favorable is price DOWN. bar1 low 99 → peak +1%. bar2 high 99.6 → retrace 0.6%
+    bars = [Bar(high=100.1, low=99.0, close=99.2), Bar(high=99.6, low=99.1, close=99.5)]
+    r = simulate_trailing(bars, 100.0, "bearish", trail=0.005, max_hold_bars=10)
+    assert r.reason == "trail" and abs(r.ret - 0.005) < 1e-9

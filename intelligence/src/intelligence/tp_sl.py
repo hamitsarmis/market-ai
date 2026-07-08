@@ -79,3 +79,42 @@ def simulate_tp_sl(
     # neither hit within the window → exit at the last bar's close (time exit)
     last = horizon[-1]
     return ExitResult(sign * (last.close - entry) / entry, "time", len(horizon))
+
+
+def simulate_trailing(
+    bars: Sequence[Bar],
+    entry: float,
+    direction: Direction,
+    *,
+    trail: float,  # exit when price retraces this fraction from the favorable peak
+    max_hold_bars: int,
+    arm: float = 0.0,  # only start trailing once profit reaches this (0 = from entry)
+) -> ExitResult:
+    """Trailing-stop exit: track the best favorable excursion (peak); exit when the
+    intrabar low retraces ``trail`` from that peak. Approximate — within one 1m bar
+    we assume the high (new peak) prints before the low (retrace check), the
+    optimistic intrabar order; the exit fills at ``peak - trail``.
+    """
+    if entry <= 0 or direction == "neutral" or not bars:
+        return ExitResult(0.0, "time", 0)
+
+    sign = 1.0 if direction == "bullish" else -1.0
+    horizon = bars[:max_hold_bars]
+    peak = 0.0  # best favorable excursion so far (>=0)
+    armed = arm <= 0.0
+    for i, bar in enumerate(horizon, start=1):
+        if direction == "bullish":
+            fav_hi = (bar.high - entry) / entry
+            fav_lo = (bar.low - entry) / entry
+        else:
+            fav_hi = (entry - bar.low) / entry
+            fav_lo = (entry - bar.high) / entry
+        if fav_hi > peak:
+            peak = fav_hi
+        if not armed and peak >= arm:
+            armed = True
+        if armed and (peak - fav_lo) >= trail:
+            return ExitResult(peak - trail, "trail", i)
+
+    last = horizon[-1]
+    return ExitResult(sign * (last.close - entry) / entry, "time", len(horizon))
