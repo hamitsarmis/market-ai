@@ -67,11 +67,13 @@ def build_orchestrator(
     )
 
 
-def build_backfiller(settings, repo):
+def build_backfiller(settings, repo, *, broadcaster=None):
     from intelligence.embeddings import get_embedder
 
     from .adapters.price import make_price_feed
     from .fsm.backfill import OutcomeBackfiller
 
     embedder = get_embedder(settings.embedding_backend, dim=settings.embedding_dim)
-    return OutcomeBackfiller(repo, make_price_feed(settings), embedder)
+    return OutcomeBackfiller(
+        repo, make_price_feed(settings), embedder, broadcaster=broadcaster
+    )

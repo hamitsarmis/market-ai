@@ -114,3 +114,52 @@ async def test_backfill_sets_outcome_and_grows_corpus():
 
     # already-backfilled signals are not reprocessed
     assert await backfiller.run_once() == 0
+
+
+async def test_backfill_partial_fill_then_reselects():
+    """A trade past 5m but before 4h gets a PARTIAL outcome (5m present, 4h absent),
+    grows no corpus row yet, and stays re-selectable until 4h lands."""
+    repo = InMemoryRepository()
+    now = datetime.now(timezone.utc)
+    t0 = now - timedelta(minutes=10)  # 5m has elapsed, 4h has not
+
+    signal = _signal(state="TRADE_SIGNAL").model_copy(update={"created_at": t0, "updated_at": t0})
+    await repo.create_signal(signal)
+    await repo.save_news_event(NewsEvent(id="evt", source="x", received_at=t0, title="exploit"))
+    # 25 one-minute bars from t0-10m → ends ~t0+15m: 5m computable, 1h/4h are not.
+    series = _uptrend_series("BTCUSDT", t0 - timedelta(minutes=10), n=25)
+
+    backfiller = OutcomeBackfiller(repo, _FixedPriceFeed(series), StubEmbedder(8))
+    assert await backfiller.run_once() == 1
+
+    updated = await repo.get_signal(signal.id)
+    assert "5m" in updated.outcome and updated.outcome["5m"] is not None
+    assert "4h" not in updated.outcome  # not yet elapsed → key omitted, not null
+    # incomplete → no corpus row yet (analog needs the full record)
+    assert len(await repo.analog_returns("BTCUSDT", "exploit", StubEmbedder(8).embed("q"), 5)) == 0
+    # still incomplete → re-selected on the next cycle (not skipped)
+    assert await backfiller.run_once() == 1
+
+
+async def test_backfill_broadcasts_on_fill():
+    """A filled outcome is broadcast so the dashboard updates without a reload."""
+    repo = InMemoryRepository()
+    now = datetime.now(timezone.utc)
+    t0 = now - timedelta(minutes=10)
+    signal = _signal(state="TRADE_SIGNAL").model_copy(update={"created_at": t0, "updated_at": t0})
+    await repo.create_signal(signal)
+    await repo.save_news_event(NewsEvent(id="evt", source="x", received_at=t0, title="exploit"))
+    series = _uptrend_series("BTCUSDT", t0 - timedelta(minutes=10), n=25)
+
+    sent: list = []
+
+    async def broadcaster(msg):
+        sent.append(msg)
+
+    backfiller = OutcomeBackfiller(
+        repo, _FixedPriceFeed(series), StubEmbedder(8), broadcaster=broadcaster
+    )
+    await backfiller.run_once()
+    assert len(sent) == 1
+    assert sent[0]["type"] == "signal.updated"
+    assert sent[0]["signal"]["outcome"]["5m"] is not None

@@ -54,7 +54,7 @@ async def _start_ingestion(app: FastAPI, settings: Settings) -> None:
     orchestrator = build_orchestrator(
         settings, app.state.repo, broadcaster=app.state.manager.publish
     )
-    backfiller = build_backfiller(settings, app.state.repo)
+    backfiller = build_backfiller(settings, app.state.repo, broadcaster=app.state.manager.publish)
 
     app.state.orchestrator = orchestrator
     app.state.ingest_task = asyncio.create_task(orchestrator.run(make_news_source(settings)))

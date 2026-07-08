@@ -26,7 +26,11 @@ from ..db.repositories import Repository
 
 logger = logging.getLogger("backend.backfill")
 
-_SETTLE_DEFAULT = HORIZON_SECONDS["4h"] + 300  # 4h + a small buffer
+# Start backfilling once the SHORTEST horizon (5m) has elapsed, not the longest.
+# Each row is then re-selected every cycle and its outcome grows horizon-by-horizon
+# until 4h lands (see signals_for_outcome + _backfill_one). This makes the 5m
+# realized P&L visible within minutes instead of 4h — the dry-run trades hold 5m.
+_SETTLE_DEFAULT = HORIZON_SECONDS["5m"] + 60  # 5m + a small buffer
 
 
 def _is_permanent_price_error(exc: Exception) -> bool:
@@ -51,8 +55,9 @@ class OutcomeBackfiller:
         embedder: Optional[Embedder] = None,
         *,
         settle_seconds: Optional[int] = None,
-        interval: float = 300.0,
+        interval: float = 120.0,
         batch: int = 50,
+        broadcaster=None,
     ) -> None:
         self.repo = repo
         self.price_feed = price_feed
@@ -60,6 +65,19 @@ class OutcomeBackfiller:
         self.settle_seconds = settle_seconds if settle_seconds is not None else _SETTLE_DEFAULT
         self.interval = interval
         self.batch = batch
+        # Optional WS broadcaster so a freshly-filled outcome (e.g. the 5m return
+        # landing minutes after entry) reaches the dashboard live, without a reload.
+        self.broadcaster = broadcaster
+
+    async def _broadcast(self, signal) -> None:
+        if self.broadcaster is None:
+            return
+        try:
+            await self.broadcaster(
+                {"type": "signal.updated", "signal": signal.model_dump(mode="json")}
+            )
+        except Exception as exc:  # broadcast is best-effort — never fail a backfill on it
+            logger.debug("outcome broadcast failed for %s: %s", signal.id, exc)
 
     async def run_once(self) -> int:
         now = datetime.now(timezone.utc)
@@ -103,9 +121,18 @@ class OutcomeBackfiller:
         series = await self.price_feed.recent_series(signal.instrument, lookback)
         raw = forward_returns(series, t0)
 
-        await self.repo.update_signal(
-            signal.model_copy(update={"outcome": dict(raw), "updated_at": now})
-        )
+        # Store only horizons that have actually elapsed. A JSONB key present with a
+        # null value still counts as "filled" and would stop re-selection, so omit
+        # not-yet-elapsed horizons entirely — the row is re-selected each cycle and
+        # grows until 4h lands.
+        filled = {h: v for h, v in raw.items() if v is not None}
+        if not filled:
+            return  # nothing computable yet (retry next cycle)
+        updated = signal.model_copy(update={"outcome": filled, "updated_at": now})
+        await self.repo.update_signal(updated)
+        await self._broadcast(updated)
+        if "4h" not in filled:
+            return  # embedding waits for the COMPLETE record (analog corpus needs all horizons)
 
         news = await self.repo.get_news_event(signal.news_event_id)
         summary = (

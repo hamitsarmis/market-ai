@@ -19,7 +19,7 @@ from typing import Optional, Protocol, runtime_checkable
 from uuid import UUID
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import and_, func, not_, or_, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from intelligence.contracts import (
@@ -45,6 +45,15 @@ from .models import (
 # An analog row aligned to RETURN_HORIZONS order: (5m, 15m, 1h, 4h).
 AnalogRow = tuple[Optional[float], Optional[float], Optional[float], Optional[float]]
 _OUTCOME_STATES = ("TRADE_SIGNAL", "EXPIRED")
+
+
+def _outcome_incomplete(outcome) -> bool:
+    """A signal still needs (more) backfill unless its 4h return has landed or it
+    was permanently marked with no price data. Lets a row be re-selected each cycle
+    so its outcome grows 5m → 15m → 1h → 4h (partial-fill backfill)."""
+    if outcome is None:
+        return True
+    return "4h" not in outcome and "error" not in outcome
 
 
 @runtime_checkable
@@ -169,7 +178,9 @@ class InMemoryRepository:
         out = [
             s
             for s in self._signals.values()
-            if s.state in _OUTCOME_STATES and s.outcome is None and s.created_at < created_before
+            if s.state in _OUTCOME_STATES
+            and _outcome_incomplete(s.outcome)
+            and s.created_at < created_before
         ]
         out.sort(key=lambda s: s.created_at)
         return [s.model_copy(deep=True) for s in out[:limit]]
@@ -277,8 +288,14 @@ class SqlAlchemyRepository:
             select(SignalRow)
             .where(
                 SignalRow.state.in_(_OUTCOME_STATES),
-                SignalRow.outcome.is_(None),
                 SignalRow.created_at < created_before,
+                or_(
+                    SignalRow.outcome.is_(None),
+                    and_(
+                        not_(func.jsonb_exists(SignalRow.outcome, "4h")),
+                        not_(func.jsonb_exists(SignalRow.outcome, "error")),
+                    ),
+                ),
             )
             .order_by(SignalRow.created_at)
             .limit(limit)

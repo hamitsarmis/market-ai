@@ -1,9 +1,18 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Signal } from "../api/client";
+import { useBinancePrices } from "../hooks/useBinancePrices";
 import { useSignals } from "../hooks/useSignals";
 import { pct } from "../lib/format";
 import { DirectionBadge } from "./Badges";
+
+// Live view of an open trade, from the Binance price stream (tab-session only).
+type Live = { price: number | null; pnl: number | null; mfe: number | null; mae: number | null };
+const NO_LIVE: Live = { price: null, pnl: null, mfe: null, mae: null };
+
+function dirAdjust(direction: Signal["direction"], raw: number): number {
+  return direction === "bearish" ? -raw : raw;
+}
 
 // Dry-run trading, fixed-horizon model. Each TRADE_SIGNAL is an INDEPENDENT paper
 // trade: enter at the confirmation price, exit a fixed EXIT_HORIZON later. P&L is
@@ -139,6 +148,34 @@ export function LiveTrading() {
   const closed = trades.filter((t) => !isOpen(t));
   const stats = computeStats(closed.map(realizedPnl).filter((x): x is number => x != null));
 
+  // Live prices for the open (<5m) trades — direct Binance stream, tab-session only.
+  const livePrices = useBinancePrices(open.map((t) => t.instrument));
+  // Running (tick-level) MFE/MAE per open trade, seen since this tab opened. More
+  // granular than the checkpoint version but not persistent; on close we hand off
+  // to the checkpoint-based excursions() from `outcome`.
+  const runningRef = useRef<Map<string, { mfe: number; mae: number }>>(new Map());
+  useEffect(() => {
+    const openIds = new Set(open.map((t) => t.id));
+    for (const id of Array.from(runningRef.current.keys())) {
+      if (!openIds.has(id)) runningRef.current.delete(id); // prune closed trades
+    }
+    for (const t of open) {
+      const lp = livePrices.get(t.instrument);
+      if (lp == null || t.entryPrice == null || t.entryPrice === 0) continue;
+      const exc = dirAdjust(t.direction, (lp - t.entryPrice) / t.entryPrice);
+      const cur = runningRef.current.get(t.id) ?? { mfe: 0, mae: 0 };
+      runningRef.current.set(t.id, { mfe: Math.max(cur.mfe, exc), mae: Math.min(cur.mae, exc) });
+    }
+  }, [livePrices, open]);
+
+  const liveOf = (t: Trade): Live => {
+    const price = livePrices.get(t.instrument) ?? null;
+    if (price == null || t.entryPrice == null || t.entryPrice === 0) return NO_LIVE;
+    const pnl = dirAdjust(t.direction, (price - t.entryPrice) / t.entryPrice);
+    const run = runningRef.current.get(t.id);
+    return { price, pnl, mfe: run?.mfe ?? Math.max(0, pnl), mae: run?.mae ?? Math.min(0, pnl) };
+  };
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -191,7 +228,7 @@ export function LiveTrading() {
           </h3>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {open.map((t) => (
-              <OpenCard key={t.id} t={t} />
+              <OpenCard key={t.id} t={t} live={liveOf(t)} />
             ))}
           </div>
         </div>
@@ -244,7 +281,7 @@ export function LiveTrading() {
               </thead>
               <tbody>
                 {trades.map((t) => (
-                  <TradeRow key={t.id} t={t} />
+                  <TradeRow key={t.id} t={t} live={isOpen(t) ? liveOf(t) : NO_LIVE} />
                 ))}
               </tbody>
             </table>
@@ -278,8 +315,7 @@ function FilterChip({
   );
 }
 
-function OpenCard({ t }: { t: Trade }) {
-  const { mfe, mae } = excursions(t);
+function OpenCard({ t, live }: { t: Trade; live: Live }) {
   return (
     <div className="flex flex-col gap-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
       <div className="flex items-center justify-between">
@@ -288,22 +324,40 @@ function OpenCard({ t }: { t: Trade }) {
       </div>
       <div className="text-xs text-slate-400">
         entry <span className="font-mono text-slate-200">{t.entryPrice ?? "—"}</span>
-        <span className="text-slate-600"> · {t.eventType} · conf {Math.round(t.confidence * 100)}%</span>
+        {live.price != null && (
+          <>
+            {" · now "}
+            <span className="font-mono text-slate-200">{live.price.toFixed(2)}</span>
+          </>
+        )}
+        <span className="text-slate-600"> · {t.eventType}</span>
       </div>
+      <div className="flex items-center gap-2 text-xs">
+        <span className="text-slate-600">P&amp;L</span>
+        {live.pnl == null ? (
+          <span className="text-slate-500">
+            — <span className="text-[10px]">connecting…</span>
+          </span>
+        ) : (
+          <span className={`font-mono ${live.pnl >= 0 ? "text-bull" : "text-bear"}`}>
+            {pct(live.pnl)}
+          </span>
+        )}
+        <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> live
+        </span>
+      </div>
+      {(live.mfe != null || live.mae != null) && (
+        <div className="text-xs" title="Live max favorable / adverse excursion (tick-level, this tab session)">
+          <span className="text-slate-600">MFE </span>
+          <span className="font-mono text-bull">{live.mfe == null ? "—" : pct(live.mfe)}</span>
+          <span className="text-slate-600"> · MAE </span>
+          <span className="font-mono text-bear">{live.mae == null ? "—" : pct(live.mae)}</span>
+        </div>
+      )}
       <div className="text-xs text-slate-500">
         {new Date(t.entryTime).toLocaleString()} · held {heldLabel(t)}
       </div>
-      {(mfe != null || mae != null) && (
-        <div
-          className="text-xs"
-          title="Max favorable / adverse excursion (approx: 5m/15m/1h/4h checkpoints)"
-        >
-          <span className="text-slate-600">MFE </span>
-          <span className="font-mono text-bull">{mfe == null ? "—" : pct(mfe)}</span>
-          <span className="text-slate-600"> · MAE </span>
-          <span className="font-mono text-bear">{mae == null ? "—" : pct(mae)}</span>
-        </div>
-      )}
       {t.title && (
         <div className="truncate text-xs text-slate-500" title={t.title}>
           {t.title}
@@ -313,11 +367,12 @@ function OpenCard({ t }: { t: Trade }) {
   );
 }
 
-function TradeRow({ t }: { t: Trade }) {
-  const pl = realizedPnl(t);
-  const { mfe, mae } = excursions(t);
-  const ex = exitPrice(t);
+function TradeRow({ t, live }: { t: Trade; live: Live }) {
   const open = isOpen(t);
+  // Open rows show live (unrealized) values; closed rows show the checkpoint ones.
+  const pl = open ? live.pnl : realizedPnl(t);
+  const { mfe, mae } = open ? live : excursions(t);
+  const ex = open ? live.price : exitPrice(t); // open: current price; closed: 5m exit
   return (
     <tr className="border-t border-slate-800 text-slate-300">
       <td className="whitespace-nowrap py-2 pr-4" title={t.title || undefined}>
@@ -340,7 +395,12 @@ function TradeRow({ t }: { t: Trade }) {
       <td className="py-2 pr-4 font-mono text-bear">{mae == null ? "—" : pct(mae)}</td>
       <td className="py-2 pr-4">
         {open ? (
-          <span className="text-amber-300">open</span>
+          <span className="inline-flex items-center gap-1 text-amber-300">
+            open
+            {live.price != null && (
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" title="live price" />
+            )}
+          </span>
         ) : (
           <span className="text-slate-500">closed</span>
         )}
