@@ -27,6 +27,28 @@ from .interpreter import SYSTEM_PROMPT, _format_news
 
 logger = logging.getLogger("intelligence.interpreter_cli")
 
+# Auth-failure markers. The Claude Code token is mounted read-only from the host;
+# when the host rotates it (login / auto-refresh) the container's bind-mount can
+# pin a stale inode and `claude -p` starts returning 401. That is distinct from a
+# transient/model error — callers use it to trigger a restart (fresh mount) rather
+# than silently dropping every item for days.
+_AUTH_MARKERS = (
+    "401",
+    "invalid authentication",
+    "failed to authenticate",
+    "unauthorized",
+    "authentication_error",
+)
+
+
+class InterpreterAuthError(RuntimeError):
+    """`claude -p` failed to authenticate (stale/invalid mounted subscription token)."""
+
+
+def _looks_like_auth_failure(*texts: str) -> bool:
+    blob = " ".join(t for t in texts if t).lower()
+    return any(marker in blob for marker in _AUTH_MARKERS)
+
 
 def _build_cmd(
     news: NewsEvent, *, model: str, system: str, claude_bin: str
@@ -89,9 +111,12 @@ def interpret_via_claude_code(
     latency_ms = (time.perf_counter() - started) * 1000.0
 
     if proc.returncode != 0:
-        raise RuntimeError(
-            f"claude -p failed (exit {proc.returncode}): {proc.stderr.strip()[:400]}"
-        )
+        detail = proc.stderr.strip()[:400]
+        if _looks_like_auth_failure(proc.stderr, proc.stdout):
+            raise InterpreterAuthError(
+                f"claude -p auth failure (exit {proc.returncode}): {detail}"
+            )
+        raise RuntimeError(f"claude -p failed (exit {proc.returncode}): {detail}")
 
     try:
         envelope = json.loads(proc.stdout)
@@ -99,6 +124,15 @@ def interpret_via_claude_code(
         raise ValueError(
             f"claude -p returned non-JSON output: {proc.stdout.strip()[:400]}"
         ) from exc
+
+    # A 401 can also come back as a well-formed envelope with exit 0.
+    if envelope.get("is_error") and (
+        envelope.get("api_error_status") == 401
+        or _looks_like_auth_failure(str(envelope.get("result", "")))
+    ):
+        raise InterpreterAuthError(
+            f"claude -p auth failure: {str(envelope.get('result'))[:200]}"
+        )
 
     data = envelope.get("structured_output")
     if data is None:  # fall back to the result string if the field is absent

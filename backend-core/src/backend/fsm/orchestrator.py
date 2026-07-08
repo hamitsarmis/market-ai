@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Optional
 from uuid import uuid4
@@ -23,6 +24,7 @@ from intelligence.confirmation import (
     passes_trigger,
     simulate_confirmation,
 )
+from intelligence.interpreter_cli import InterpreterAuthError
 from intelligence.contracts import (
     AnalogStats,
     ConfirmationResult,
@@ -66,6 +68,8 @@ class Orchestrator:
         schedule_confirmation: bool = True,
         default_instrument: str = "BTCUSDT",
         prefilter: Optional[PreFilterFn] = None,
+        auth_failure_limit: int = 3,
+        on_auth_exhausted: Optional[Callable[[], None]] = None,
     ) -> None:
         self.repo = repo
         self.price_feed = price_feed
@@ -78,6 +82,13 @@ class Orchestrator:
         self.schedule_confirmation = schedule_confirmation
         self.default_instrument = default_instrument
         self.prefilter = prefilter
+        # After this many CONSECUTIVE interpreter auth failures, give up and exit the
+        # process so the container restart policy recreates it with a fresh credential
+        # mount — instead of silently dropping every headline for days (the outage that
+        # stranded ~2k signals at NEW). Injectable for tests.
+        self.auth_failure_limit = auth_failure_limit
+        self._on_auth_exhausted = on_auth_exhausted or (lambda: os._exit(1))
+        self._auth_failures = 0
         self._drops = 0
         self._tasks: set[asyncio.Task] = set()
 
@@ -210,8 +221,28 @@ class Orchestrator:
     async def _safe_handle(self, news: NewsEvent) -> None:
         try:
             await self.handle_news(news)
+        except InterpreterAuthError as exc:
+            self._auth_failures += 1
+            logger.error(
+                "interpreter auth failure %d/%d on %s: %s",
+                self._auth_failures,
+                self.auth_failure_limit,
+                news.id,
+                exc,
+            )
+            if self._auth_failures >= self.auth_failure_limit:
+                logger.critical(
+                    "interpreter auth failing repeatedly — the mounted Claude Code token is "
+                    "likely stale vs the host. Exiting so the container restart policy "
+                    "recreates it with a fresh credential mount."
+                )
+                self._on_auth_exhausted()
+            return
         except Exception:
             logger.exception("failed to handle news %s", news.id)
+            return
+        # a clean pass means the interpreter authenticated — reset the streak
+        self._auth_failures = 0
 
     def _spawn(self, coro) -> None:
         task = asyncio.create_task(coro)

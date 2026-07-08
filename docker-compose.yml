@@ -34,13 +34,29 @@ services:
       # Claude Code subscription auth for the "claude_code" interpreter backend.
       # Only the token file is mounted (read-only) — not the whole ~/.claude — so
       # history/sessions stay private and the container keeps its own writable
-      # /root/.claude. If auth goes stale after long idle: `docker compose restart backend`.
+      # /root/.claude. If the host rotates this token the container can pin a stale
+      # inode and 401; the orchestrator now detects that and self-exits so the
+      # restart policy below recreates it against the fresh inode (self-healing).
       - ${HOME}/.claude/.credentials.json:/root/.claude/.credentials.json:ro
     depends_on:
       postgres:
         condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
+    # Recreate on crash. The orchestrator deliberately exits the process after
+    # repeated interpreter auth failures (stale mounted Claude Code token); this
+    # policy then restarts it, re-resolving the bind-mount to the host's current
+    # (refreshed) credential inode — so a stale token self-heals instead of
+    # silently dropping every headline for days.
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "python -c \"import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health', timeout=4).status==200 else 1)\""
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 40s
 
   frontend:
     build:

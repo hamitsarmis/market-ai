@@ -126,3 +126,58 @@ async def test_confirmation_deadline_expires():
     final = await orch._run_confirmation(sig, t0=sig.created_at)
     assert final.state == "EXPIRED"
     assert final.confirmation is not None and final.confirmation.confirmed is False
+
+
+async def test_repeated_auth_failure_triggers_exit():
+    """After `auth_failure_limit` CONSECUTIVE interpreter auth failures the
+    orchestrator invokes its exit hook (prod: os._exit → container restart)."""
+    from intelligence.interpreter_cli import InterpreterAuthError
+
+    def boom(_news):
+        raise InterpreterAuthError("claude -p auth failure (exit 1): 401")
+
+    exits = []
+    orch = Orchestrator(
+        InMemoryRepository(),
+        _FakePriceFeed(),
+        POLICY,
+        interpret_fn=boom,
+        schedule_confirmation=False,
+        auth_failure_limit=3,
+        on_auth_exhausted=lambda: exits.append(True),
+    )
+
+    await orch._safe_handle(_news())
+    await orch._safe_handle(_news())
+    assert exits == []          # below the limit — no exit yet
+    await orch._safe_handle(_news())
+    assert exits == [True]      # third consecutive failure trips it
+
+
+async def test_auth_failure_streak_resets_on_success():
+    from intelligence.interpreter_cli import InterpreterAuthError
+
+    calls = {"n": 0}
+
+    def flaky(_news):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise InterpreterAuthError("401")
+        return _interp(direction="neutral")  # clean pass (expires), no auth error
+
+    exits = []
+    orch = Orchestrator(
+        InMemoryRepository(),
+        _FakePriceFeed(),
+        POLICY,
+        interpret_fn=flaky,
+        schedule_confirmation=False,
+        auth_failure_limit=2,
+        on_auth_exhausted=lambda: exits.append(True),
+    )
+
+    await orch._safe_handle(_news())   # 1st: auth failure -> streak 1
+    await orch._safe_handle(_news())   # success -> streak resets to 0
+    await orch._safe_handle(_news())   # would be streak 1 again if reset worked... but it's a success too
+    assert exits == []                 # never hit the limit because the streak reset
+    assert orch._auth_failures == 0
