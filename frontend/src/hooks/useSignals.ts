@@ -6,8 +6,9 @@ import { WS_SIGNALS_URL } from "../config";
 export type WsStatus = "connecting" | "open" | "closed";
 
 // Seeds from GET /signals, then keeps a live map current from /ws/signals.
-export function useSignals(opts?: { state?: string; limit?: number }) {
+export function useSignals(opts?: { state?: string; event_type?: string; limit?: number }) {
   const stateFilter = opts?.state;
+  const eventTypeFilter = opts?.event_type;
   const limit = opts?.limit ?? 200;
   const [byId, setById] = useState<Map<string, Signal>>(new Map());
   const [status, setStatus] = useState<WsStatus>("connecting");
@@ -24,13 +25,20 @@ export function useSignals(opts?: { state?: string; limit?: number }) {
   useEffect(() => {
     const ctrl = new AbortController();
     api
-      .listSignals({ limit, ...(stateFilter ? { state: stateFilter } : {}) }, ctrl.signal)
+      .listSignals(
+        {
+          limit,
+          ...(stateFilter ? { state: stateFilter } : {}),
+          ...(eventTypeFilter ? { event_type: eventTypeFilter } : {}),
+        },
+        ctrl.signal,
+      )
       .then((sigs) => setById(new Map(sigs.map((s) => [s.id, s]))))
       .catch((e) => {
         if (!ctrl.signal.aborted) setError(String(e));
       });
     return () => ctrl.abort();
-  }, [stateFilter, limit]);
+  }, [stateFilter, eventTypeFilter, limit]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -49,7 +57,9 @@ export function useSignals(opts?: { state?: string; limit?: number }) {
         try {
           const msg = JSON.parse(ev.data) as SignalSocketMessage;
           if (msg.type === "signal.created" || msg.type === "signal.updated") {
-            if (!stateFilter || msg.signal.state === stateFilter) upsert(msg.signal);
+            const stateOk = !stateFilter || msg.signal.state === stateFilter;
+            const eventOk = !eventTypeFilter || msg.signal.event_type === eventTypeFilter;
+            if (stateOk && eventOk) upsert(msg.signal);
           }
         } catch {
           /* ignore non-JSON frames */
@@ -71,7 +81,7 @@ export function useSignals(opts?: { state?: string; limit?: number }) {
       if (timer) clearTimeout(timer);
       ws?.close();
     };
-  }, [upsert, stateFilter]);
+  }, [upsert, stateFilter, eventTypeFilter]);
 
   const signals = [...byId.values()].sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
   return { signals, status, error };

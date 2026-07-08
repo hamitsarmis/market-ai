@@ -60,24 +60,32 @@ function outcomeReturn(o: Signal["outcome"], horizon: string): number | null {
   return typeof v === "number" && Number.isFinite(v) ? v : null;
 }
 
-function entryPrice(s: Signal): number | null {
+type Anchor = "news" | "confirmation";
+
+function confirmPrice(s: Signal): number | null {
   const p = s.confirmation?.price_at_confirm;
   return typeof p === "number" ? p : null;
 }
 
-function sigTime(s: Signal): string {
-  return s.confirmation?.confirmed_at ?? s.created_at;
+function signalPrice(s: Signal): number | null {
+  // news-anchored entry: the price at the news moment (t0), set by the confirmation sim
+  const p = s.confirmation?.price_at_signal;
+  return typeof p === "number" ? p : null;
 }
 
-function toTrade(s: Signal): Trade {
+// news anchor: enter at the news instant (price_at_signal @ created_at) — matches how
+// the strategy + outcome[] are measured. confirmation anchor: enter at the breakout
+// price (price_at_confirm @ confirmed_at) — the old confirmed-trade view.
+function toTrade(s: Signal, anchor: Anchor): Trade {
+  const news = anchor === "news";
   return {
     id: s.id,
     instrument: s.instrument,
     eventType: s.event_type,
     direction: s.direction,
     confidence: s.confidence,
-    entryPrice: entryPrice(s),
-    entryTime: sigTime(s),
+    entryPrice: news ? signalPrice(s) : confirmPrice(s),
+    entryTime: news ? s.created_at : (s.confirmation?.confirmed_at ?? s.created_at),
     title: s.title || undefined,
     outcome: s.outcome,
   };
@@ -141,25 +149,46 @@ function computeStats(closedPnls: number[]): Stats {
 }
 
 export function LiveTrading() {
-  const { signals, status, error } = useSignals({ state: "TRADE_SIGNAL", limit: 500 });
   const strategy = useStrategy();
+  const [mode, setMode] = useState<"strategy" | "confirmed">("strategy");
   const [filter, setFilter] = useState<string>("all");
 
-  const allTrades = useMemo(
-    () =>
-      signals
-        .filter((s) => s.state === "TRADE_SIGNAL")
-        .map(toTrade)
-        .sort((a, b) => (a.entryTime < b.entryTime ? 1 : -1)),
-    [signals],
+  // Strategy view: news-anchored universe (event_type + confidence, any state — the
+  // strategy skips confirmation). Confirmed view: the old TRADE_SIGNAL set.
+  const strategyView = mode === "strategy" && strategy != null;
+  const { signals, status, error } = useSignals(
+    strategyView
+      ? { event_type: strategy!.event_type, limit: 1000 }
+      : { state: "TRADE_SIGNAL", limit: 500 },
   );
+
+  const allTrades = useMemo(() => {
+    if (strategyView && strategy) {
+      const min = strategy.min_confidence;
+      return signals
+        .filter(
+          (s) =>
+            s.event_type === strategy.event_type &&
+            s.confidence >= min &&
+            s.direction !== "neutral",
+        )
+        .map((s) => toTrade(s, "news"))
+        .filter((t) => t.entryPrice != null) // need the news-anchored entry price
+        .sort((a, b) => (a.entryTime < b.entryTime ? 1 : -1));
+    }
+    return signals
+      .filter((s) => s.state === "TRADE_SIGNAL")
+      .map((s) => toTrade(s, "confirmation"))
+      .sort((a, b) => (a.entryTime < b.entryTime ? 1 : -1));
+  }, [signals, strategyView, strategy]);
 
   const eventTypes = useMemo(
     () => Array.from(new Set(allTrades.map((t) => t.eventType))).sort(),
     [allTrades],
   );
 
-  const trades = filter === "all" ? allTrades : allTrades.filter((t) => t.eventType === filter);
+  // In strategy view every trade is the one event_type — no per-category filter.
+  const trades = strategyView || filter === "all" ? allTrades : allTrades.filter((t) => t.eventType === filter);
   const open = trades.filter(isOpen);
   const closed = trades.filter((t) => !isOpen(t));
   const stats = computeStats(closed.map(realizedPnl).filter((x): x is number => x != null));
@@ -198,10 +227,27 @@ export function LiveTrading() {
         <span className="rounded bg-amber-500/15 px-2 py-0.5 text-xs font-medium text-amber-300">
           DRY RUN
         </span>
+        <div className="flex overflow-hidden rounded border border-slate-700 text-xs">
+          <button
+            onClick={() => setMode("strategy")}
+            disabled={strategy == null}
+            className={`px-2 py-0.5 ${mode === "strategy" ? "bg-slate-700 text-slate-100" : "text-slate-400 hover:text-slate-200"} disabled:opacity-40`}
+          >
+            Strategy
+          </button>
+          <button
+            onClick={() => setMode("confirmed")}
+            className={`px-2 py-0.5 ${mode === "confirmed" ? "bg-slate-700 text-slate-100" : "text-slate-400 hover:text-slate-200"}`}
+          >
+            All confirmed
+          </button>
+        </div>
         <span className="text-slate-400">
           {trades.length}{" "}
           <span className="text-slate-600">
-            trades · {EXIT_HORIZON} hold{filter !== "all" ? ` · ${filter}` : ""}
+            {strategyView
+              ? `${strategy?.event_type} · conf≥${strategy?.min_confidence} · news-anchored`
+              : `confirmed · ${EXIT_HORIZON} hold${filter !== "all" ? ` · ${filter}` : ""}`}
           </span>
         </span>
         <span className="text-slate-400">
@@ -227,15 +273,17 @@ export function LiveTrading() {
         <span className="ml-auto text-xs text-slate-500">ws {status}</span>
       </div>
 
-      {strategy && <StrategyPanel s={strategy} onFocus={() => setFilter(strategy.event_type)} />}
+      {strategy && <StrategyPanel s={strategy} onFocus={() => setMode("strategy")} />}
 
-      {/* event_type focus filter — display only; the policy still trades everything */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <FilterChip label="all" active={filter === "all"} onClick={() => setFilter("all")} />
-        {eventTypes.map((et) => (
-          <FilterChip key={et} label={et} active={filter === et} onClick={() => setFilter(et)} />
-        ))}
-      </div>
+      {/* event_type filter — only in the confirmed view (strategy view is one type) */}
+      {!strategyView && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <FilterChip label="all" active={filter === "all"} onClick={() => setFilter("all")} />
+          {eventTypes.map((et) => (
+            <FilterChip key={et} label={et} active={filter === et} onClick={() => setFilter(et)} />
+          ))}
+        </div>
+      )}
 
       {error && <div className="text-sm text-bear">Failed to load trades: {error}</div>}
 
