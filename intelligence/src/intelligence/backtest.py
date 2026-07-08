@@ -200,6 +200,15 @@ def format_result(result: BacktestResult) -> str:
     for et, m in sorted(result.raw_report.by_event_type.items()):
         lines.append(f"  [{et}]")
         lines.append(_fmt_metrics(m))
+    # The confirmed subset per event_type is where a focused strategy lives (e.g.
+    # "confirmed exploit @ 5m"); surface its sample size so a tiny-n edge isn't
+    # mistaken for a real one.
+    if result.confirmed_report.by_event_type:
+        lines.append("")
+        lines.append("CONFIRMED by event_type:")
+        for et, m in sorted(result.confirmed_report.by_event_type.items()):
+            lines.append(f"  [{et}]")
+            lines.append(_fmt_metrics(m))
     lines.append("=" * 64)
     return "\n".join(lines)
 
