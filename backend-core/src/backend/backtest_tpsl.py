@@ -27,6 +27,8 @@ from .settings import get_settings
 FEE_ROUNDTRIP = 0.002  # entry + exit, ~0.1% taker each (optimistic; no slippage)
 TP_GRID = [0.005, 0.008, 0.010, 0.012]
 SL_GRID = [0.003, 0.005, 0.008]
+TP_ONLY_HOLDS = [5, 15, 60]  # minutes — time-exit caps for the no-SL variant
+_NO_SL = 10.0  # 1000% → never triggers, so the trade exits on TP or time only
 
 
 def _dir_adjust(direction: str, raw: float) -> float:
@@ -126,6 +128,31 @@ def _report(label: str, trades: list[dict], max_hold_bars: int) -> None:
         )
 
 
+def _report_tp_only(label: str, trades: list[dict]) -> None:
+    """No stop-loss: exit early only if TP is hit, else at the time-exit cap. This
+    locks winners early without cutting losers in the intra-trade noise."""
+    base = _baseline(trades)
+    print(f"\n=== {label} — TP-only, NO stop-loss  (n={len(trades)}) ===")
+    print(f"  baseline fixed-5m exit: net {100*base['net']:+.2f}%")
+    print("  net, fee-adjusted:")
+    print("           " + "  ".join(f"TP {tp*100:.1f}%".rjust(9) for tp in TP_GRID))
+    best = None
+    for hold in TP_ONLY_HOLDS:
+        cells = []
+        for tp in TP_GRID:
+            r = _sweep(trades, tp, _NO_SL, hold)
+            cells.append(f"{100*r['net']:+.2f}%".rjust(9))
+            if best is None or r["net"] > best["net"]:
+                best = {"tp": tp, "hold": hold, **r}
+        print(f"  hold {hold:>3d}m " + "  ".join(cells))
+    if best is not None:
+        rr = best["reasons"]
+        print(
+            f"  best: TP {best['tp']*100:.1f}% / hold {best['hold']}m  "
+            f"net {100*best['net']:+.2f}%  (tp={rr['tp']} time={rr['time']})"
+        )
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m backend.backtest_tpsl")
     p.add_argument("--max-hold-min", type=int, default=240, help="time-exit cap in minutes (default 4h)")
@@ -138,10 +165,17 @@ def main(argv=None) -> int:
         print("no confirmed trades with price data found.")
         return 1
 
-    _report("ALL confirmed", trades, args.max_hold_min)
     exploit = [t for t in trades if t["event_type"] == "exploit"]
+
+    _report("ALL confirmed", trades, args.max_hold_min)
     if exploit:
         _report("exploit only", exploit, args.max_hold_min)
+
+    # No-SL variant: does locking winners early (without a stop) beat the 5m exit?
+    _report_tp_only("ALL confirmed", trades)
+    if exploit:
+        _report_tp_only("exploit only", exploit)
+
     print(f"\n(fee {FEE_ROUNDTRIP*100:.1f}% round-trip; TP/SL fills at level, SL-first on same-bar ties)")
     return 0
 
