@@ -94,7 +94,25 @@ NEW → ANALYZED → PENDING_CONFIRMATION → ( TRADE_SIGNAL | EXPIRED )
 - `GET /signals/{id}` → `Signal`
 - `GET /backtest/runs` → `BacktestRun[]`
 - `GET /backtest/runs/{id}` → `BacktestReport`
+- `GET /strategy` → `StrategyConfig`  (active strategy definition; the dashboard shows it)
 - `GET /health`
+
+`StrategyConfig` (the one validated strategy, single-sourced from
+`policy/exploit-strategy.yaml`; read by the backtest AND served here so shown ==
+measured):
+| field | type |
+|-------|------|
+| `name` | str |
+| `event_type` | (see §2) |
+| `min_confidence` | float (0..1) |
+| `entry` | `"news" \| "confirmation"` |
+| `take_profit` | float (fraction, e.g. 0.012) |
+| `stop_loss` | float (fraction, e.g. 0.005) |
+| `max_hold_min` | int |
+| `fee_roundtrip` | float (fraction) |
+| `backtest_net` | float (validated total net) |
+| `backtest_n` | int |
+| `backtest_date` | str |
 
 OpenAPI is generated automatically by the backend; the frontend derives a typed
 client from it.

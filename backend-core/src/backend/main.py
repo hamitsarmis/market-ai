@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .api.health import router as health_router
 from .api.routes_backtest import router as backtest_router
 from .api.routes_signals import router as signals_router
+from .api.routes_strategy import router as strategy_router
 from .api.ws import ConnectionManager
 from .api.ws import router as ws_router
 from .db.base import dispose_engine
@@ -105,6 +106,7 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(signals_router)
     app.include_router(backtest_router)
+    app.include_router(strategy_router)
     app.include_router(ws_router)
     return app
 

@@ -9,6 +9,7 @@ export type ConfirmationResult = components["schemas"]["ConfirmationResult"];
 export type BacktestRun = components["schemas"]["BacktestRun"];
 export type BacktestReport = components["schemas"]["BacktestReport"];
 export type Metrics = components["schemas"]["Metrics"];
+export type StrategyConfig = components["schemas"]["StrategyConfig"];
 
 export type Direction = Signal["direction"];
 export type SignalState = Signal["state"];
@@ -57,6 +58,7 @@ export const api = {
   listBacktestRuns: (signal?: AbortSignal) => getJSON<BacktestRun[]>("/backtest/runs", signal),
   getBacktestReport: (id: string, signal?: AbortSignal) =>
     getJSON<BacktestReport>(`/backtest/runs/${encodeURIComponent(id)}`, signal),
+  getStrategy: (signal?: AbortSignal) => getJSON<StrategyConfig>("/strategy", signal),
 };
 
 // WebSocket envelope (server -> client only, CONTRACT §8; not part of OpenAPI).

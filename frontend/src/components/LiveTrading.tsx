@@ -1,10 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { Signal } from "../api/client";
+import type { Signal, StrategyConfig } from "../api/client";
 import { useBinancePrices } from "../hooks/useBinancePrices";
 import { useSignals } from "../hooks/useSignals";
+import { useStrategy } from "../hooks/useStrategy";
 import { pct } from "../lib/format";
 import { DirectionBadge } from "./Badges";
+
+// TP/SL target PRICES for a trade the strategy covers (its event_type + confidence).
+// Direction-adjusted: long → TP above / SL below entry; short → mirrored. null when
+// the strategy doesn't apply to this trade.
+function tpslLevels(t: Trade, s: StrategyConfig | null): { tp: number; sl: number } | null {
+  if (!s || t.eventType !== s.event_type || t.entryPrice == null || t.confidence < s.min_confidence) {
+    return null;
+  }
+  const long = t.direction === "bullish";
+  return {
+    tp: t.entryPrice * (1 + (long ? s.take_profit : -s.take_profit)),
+    sl: t.entryPrice * (1 - (long ? s.stop_loss : -s.stop_loss)),
+  };
+}
 
 // Live view of an open trade, from the Binance price stream (tab-session only).
 type Live = { price: number | null; pnl: number | null; mfe: number | null; mae: number | null };
@@ -127,6 +142,7 @@ function computeStats(closedPnls: number[]): Stats {
 
 export function LiveTrading() {
   const { signals, status, error } = useSignals({ state: "TRADE_SIGNAL", limit: 500 });
+  const strategy = useStrategy();
   const [filter, setFilter] = useState<string>("all");
 
   const allTrades = useMemo(
@@ -211,6 +227,8 @@ export function LiveTrading() {
         <span className="ml-auto text-xs text-slate-500">ws {status}</span>
       </div>
 
+      {strategy && <StrategyPanel s={strategy} onFocus={() => setFilter(strategy.event_type)} />}
+
       {/* event_type focus filter — display only; the policy still trades everything */}
       <div className="flex flex-wrap items-center gap-1.5">
         <FilterChip label="all" active={filter === "all"} onClick={() => setFilter("all")} />
@@ -253,6 +271,7 @@ export function LiveTrading() {
                     "event",
                     "direction",
                     "entry",
+                    "TP/SL",
                     "exit",
                     "held",
                     "P&L",
@@ -281,12 +300,42 @@ export function LiveTrading() {
               </thead>
               <tbody>
                 {trades.map((t) => (
-                  <TradeRow key={t.id} t={t} live={isOpen(t) ? liveOf(t) : NO_LIVE} />
+                  <TradeRow
+                    key={t.id}
+                    t={t}
+                    live={isOpen(t) ? liveOf(t) : NO_LIVE}
+                    strategy={strategy}
+                  />
                 ))}
               </tbody>
             </table>
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+function StrategyPanel({ s, onFocus }: { s: StrategyConfig; onFocus: () => void }) {
+  return (
+    <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="font-medium text-slate-100">Strategy · {s.name}</span>
+        <button onClick={onFocus} className="text-slate-400 underline-offset-2 hover:underline">
+          {s.event_type}
+        </button>
+        <span className="text-slate-500">conf≥{s.min_confidence}</span>
+        <span className="text-slate-500">entry={s.entry}</span>
+        <span className="font-mono text-bull">TP {pct(s.take_profit)}</span>
+        <span className="font-mono text-bear">SL {pct(-s.stop_loss)}</span>
+        <span className="text-slate-400">max-hold {s.max_hold_min}m</span>
+        <span className="text-slate-500">fee {pct(s.fee_roundtrip)} RT</span>
+      </div>
+      <div className="mt-1 text-xs text-slate-500">
+        validated {s.backtest_date}: net{" "}
+        <span className={s.backtest_net >= 0 ? "text-bull" : "text-bear"}>{pct(s.backtest_net)}</span>{" "}
+        over n={s.backtest_n} — small unique sample; TP/SL targets shown per {s.event_type} trade
+        below. Dry-run only, no orders.
       </div>
     </div>
   );
@@ -367,12 +416,13 @@ function OpenCard({ t, live }: { t: Trade; live: Live }) {
   );
 }
 
-function TradeRow({ t, live }: { t: Trade; live: Live }) {
+function TradeRow({ t, live, strategy }: { t: Trade; live: Live; strategy: StrategyConfig | null }) {
   const open = isOpen(t);
   // Open rows show live (unrealized) values; closed rows show the checkpoint ones.
   const pl = open ? live.pnl : realizedPnl(t);
   const { mfe, mae } = open ? live : excursions(t);
   const ex = open ? live.price : exitPrice(t); // open: current price; closed: 5m exit
+  const lv = tpslLevels(t, strategy);
   return (
     <tr className="border-t border-slate-800 text-slate-300">
       <td className="whitespace-nowrap py-2 pr-4" title={t.title || undefined}>
@@ -384,6 +434,17 @@ function TradeRow({ t, live }: { t: Trade; live: Live }) {
         <DirectionBadge direction={t.direction} />
       </td>
       <td className="py-2 pr-4 font-mono">{t.entryPrice ?? "—"}</td>
+      <td className="whitespace-nowrap py-2 pr-4 font-mono text-[11px]">
+        {lv ? (
+          <span title={`TP ${strategy?.take_profit != null ? pct(strategy.take_profit) : ""} / SL ${strategy?.stop_loss != null ? pct(-strategy.stop_loss) : ""}`}>
+            <span className="text-bull">{lv.tp.toFixed(2)}</span>
+            <span className="text-slate-600"> / </span>
+            <span className="text-bear">{lv.sl.toFixed(2)}</span>
+          </span>
+        ) : (
+          <span className="text-slate-600">—</span>
+        )}
+      </td>
       <td className="py-2 pr-4 font-mono">{ex == null ? "—" : ex.toFixed(2)}</td>
       <td className="py-2 pr-4 text-slate-400">{heldLabel(t)}</td>
       {pl == null ? (

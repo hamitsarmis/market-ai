@@ -16,6 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from intelligence.config import StrategyConfig  # noqa: F401  (re-exported API shape)
 from intelligence.contracts import (  # noqa: F401  (re-exported as the API shapes)
     AnalogStats,
     BacktestReport,

@@ -25,3 +25,15 @@ def test_load_policy_explicit_path(tmp_path):
     assert pol.min_confidence == 0.7
     assert pol.tradable_event_types == ["exploit"]
     assert pol.volume_mult == 2.0
+
+
+def test_load_strategy_from_yaml():
+    from intelligence.config import load_strategy
+
+    s = load_strategy()  # locates policy/exploit-strategy.yaml
+    assert s.name == "exploit_v1"
+    assert s.event_type == "exploit"
+    assert 0.0 <= s.min_confidence <= 1.0
+    assert s.entry in ("news", "confirmation")
+    assert s.take_profit > 0 and s.stop_loss > 0
+    assert s.max_hold_min > 0
