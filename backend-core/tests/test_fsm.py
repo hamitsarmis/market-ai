@@ -181,3 +181,59 @@ async def test_auth_failure_streak_resets_on_success():
     await orch._safe_handle(_news())   # would be streak 1 again if reset worked... but it's a success too
     assert exits == []                 # never hit the limit because the streak reset
     assert orch._auth_failures == 0
+
+
+async def test_recover_pending_expired_deadline_settles_via_history():
+    """A PENDING_CONFIRMATION whose deadline passed (watcher died in a restart) is
+    replayed over historical klines and settled — not stranded forever."""
+    from datetime import timedelta
+
+    repo = InMemoryRepository()
+    orch = _orch(_interp(), repo=repo, schedule=False)
+    sig = await orch.handle_news(_news())
+    assert sig.state == "PENDING_CONFIRMATION"
+
+    # deadline in the past → recovery must resolve it
+    stale = sig.model_copy(
+        update={"confirm_deadline": datetime.now(timezone.utc) - timedelta(seconds=1)}
+    )
+    await repo.update_signal(stale)
+
+    class _HistoryFeed(_FakePriceFeed):
+        async def series_between(self, instrument, start, end, *, interval=None):
+            return _tiny_series()
+
+    orch.price_feed = _HistoryFeed()
+    orch.confirm_fn = lambda *a: ConfirmationOutcome(
+        confirmed=True, confirmed_at=stale.created_at, trigger="t",
+        price_at_signal=100.0, price_at_confirm=101.0,
+    )
+    assert await orch.recover_pending() == 1
+    assert (await repo.get_signal(sig.id)).state == "TRADE_SIGNAL"
+
+
+async def test_recover_pending_expires_when_price_unavailable():
+    from datetime import timedelta
+
+    repo = InMemoryRepository()
+    orch = _orch(_interp(), repo=repo, schedule=False)
+    sig = await orch.handle_news(_news())
+    await repo.update_signal(
+        sig.model_copy(update={"confirm_deadline": datetime.now(timezone.utc) - timedelta(seconds=1)})
+    )
+    # default _FakePriceFeed has no series_between → NotImplementedError → EXPIRED
+    assert await orch.recover_pending() == 1
+    assert (await repo.get_signal(sig.id)).state == "EXPIRED"
+
+
+async def test_recover_pending_rearms_watcher_when_deadline_in_future():
+    """Deadline not yet reached → re-spawn the live watcher, don't settle early."""
+    repo = InMemoryRepository()
+    orch = _orch(_interp(), repo=repo, schedule=False)
+    sig = await orch.handle_news(_news())
+    assert sig.confirm_deadline > datetime.now(timezone.utc)
+
+    settled = await orch.recover_pending()
+    assert settled == 0  # nothing settled...
+    assert len(orch._tasks) == 1  # ...a watcher was re-armed instead
+    await orch.aclose()

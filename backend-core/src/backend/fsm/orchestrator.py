@@ -203,6 +203,61 @@ class Orchestrator:
         await self._broadcast("signal.updated", signal)
         return signal
 
+    # --- crash recovery ----------------------------------------------------
+    async def recover_pending(self) -> int:
+        """Resolve signals stranded in PENDING_CONFIRMATION.
+
+        The confirmation watcher is an in-memory asyncio task: a restart (or the
+        auth self-exit) kills it and ``aclose()`` cancels it, leaving the DB row at
+        PENDING_CONFIRMATION forever — the FSM never reaches a terminal state.
+        Called on startup:
+
+        - deadline already passed → replay ``simulate_confirmation`` over the
+          HISTORICAL kline window around t0 (same criteria as live/backtest) and
+          settle to TRADE_SIGNAL or EXPIRED.
+        - deadline still in the future → re-spawn the live watcher.
+
+        ``t0`` is recovered exactly as ``confirm_deadline - window_seconds``.
+        """
+        try:
+            pending = await self.repo.list_signals(state="PENDING_CONFIRMATION", limit=1000)
+        except Exception as exc:
+            logger.warning("could not list pending signals for recovery: %s", exc)
+            return 0
+        if not pending:
+            return 0
+
+        window = timedelta(seconds=self.policy.window_seconds)
+        now, settled = _now(), 0
+        for signal in pending:
+            deadline = signal.confirm_deadline
+            if deadline is None:  # shouldn't happen; expire rather than strand it
+                await self._expire(signal, None)
+                settled += 1
+                continue
+            t0 = deadline - window
+            if deadline > now:
+                logger.info("re-arming confirmation watcher for %s", signal.id)
+                self._spawn(self._run_confirmation(signal, t0))
+                continue
+            try:
+                lookback = self.policy.pre_news_lookback_seconds
+                series = await self.price_feed.series_between(
+                    signal.instrument, t0 - timedelta(seconds=lookback), deadline
+                )
+                outcome = self.confirm_fn(series, t0, signal.direction, self.policy)
+            except Exception as exc:
+                logger.warning("recovery price fetch failed for %s: %s", signal.id, exc)
+                outcome = None
+            if outcome is not None and outcome.confirmed:
+                await self._confirm(signal, outcome)
+            else:
+                await self._expire(signal, outcome)
+            settled += 1
+        if settled:
+            logger.info("recovered %d stranded PENDING_CONFIRMATION signals", settled)
+        return settled
+
     # --- live loop ---------------------------------------------------------
     async def run(self, news_source: NewsSource) -> None:
         logger.info("orchestrator live loop starting")

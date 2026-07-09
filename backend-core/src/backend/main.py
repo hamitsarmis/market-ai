@@ -43,6 +43,13 @@ def _configure_logging(level: str) -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
+async def _safe_recover(orchestrator) -> None:
+    try:
+        await orchestrator.recover_pending()
+    except Exception:
+        logger.exception("pending-confirmation recovery failed")
+
+
 async def _start_ingestion(app: FastAPI, settings: Settings) -> None:
     # The claude_code interpreter uses the Claude Code subscription (no API key);
     # only the "api" backend needs ANTHROPIC_API_KEY.
@@ -58,6 +65,9 @@ async def _start_ingestion(app: FastAPI, settings: Settings) -> None:
     backfiller = build_backfiller(settings, app.state.repo, broadcaster=app.state.manager.publish)
 
     app.state.orchestrator = orchestrator
+    # A restart kills in-memory confirmation watchers; settle whatever they left behind
+    # before taking new news (best-effort — never block ingestion on it).
+    app.state.recover_task = asyncio.create_task(_safe_recover(orchestrator))
     app.state.ingest_task = asyncio.create_task(orchestrator.run(make_news_source(settings)))
     app.state.backfill_task = asyncio.create_task(backfiller.run())
     logger.info(
@@ -76,6 +86,7 @@ async def lifespan(app: FastAPI):
     app.state.repo = SqlAlchemyRepository()
     app.state.orchestrator = None
     app.state.ingest_task = None
+    app.state.recover_task = None
     app.state.backfill_task = None
 
     if settings.enable_ingestion:
@@ -86,7 +97,7 @@ async def lifespan(app: FastAPI):
     finally:
         if app.state.orchestrator is not None:
             await app.state.orchestrator.aclose()
-        for task in (app.state.ingest_task, app.state.backfill_task):
+        for task in (app.state.ingest_task, app.state.backfill_task, app.state.recover_task):
             if task is not None:
                 task.cancel()
         await dispose_engine()
