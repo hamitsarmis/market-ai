@@ -67,6 +67,15 @@ def build_orchestrator(
     )
 
 
+def build_strategy_exit(settings, repo, *, broadcaster=None):
+    """Dry-run executor for the validated strategy (policy/exploit-strategy.yaml).
+    Runs BESIDE the FSM — the live loop's behaviour is unchanged."""
+    from .adapters.price import make_price_feed
+    from .fsm.strategy_exit import StrategyExitFiller
+
+    return StrategyExitFiller(repo, make_price_feed(settings), broadcaster=broadcaster)
+
+
 def build_backfiller(settings, repo, *, broadcaster=None):
     from intelligence.embeddings import get_embedder
 

@@ -128,7 +128,10 @@ class OutcomeBackfiller:
         filled = {h: v for h, v in raw.items() if v is not None}
         if not filled:
             return  # nothing computable yet (retry next cycle)
-        updated = signal.model_copy(update={"outcome": filled, "updated_at": now})
+        # MERGE, don't replace: `outcome` also carries the strategy exit record written
+        # by StrategyExitFiller. Overwriting the dict would silently delete it.
+        merged = {**(signal.outcome or {}), **filled}
+        updated = signal.model_copy(update={"outcome": merged, "updated_at": now})
         await self.repo.update_signal(updated)
         await self._broadcast(updated)
         if "4h" not in filled:

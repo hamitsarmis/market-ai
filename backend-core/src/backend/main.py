@@ -57,12 +57,15 @@ async def _start_ingestion(app: FastAPI, settings: Settings) -> None:
         logger.warning("ENABLE_INGESTION set but ANTHROPIC_API_KEY missing; ingestion disabled")
         return
     from .adapters.news import make_news_source
-    from .live import build_backfiller, build_orchestrator
+    from .live import build_backfiller, build_orchestrator, build_strategy_exit
 
     orchestrator = build_orchestrator(
         settings, app.state.repo, broadcaster=app.state.manager.publish
     )
     backfiller = build_backfiller(settings, app.state.repo, broadcaster=app.state.manager.publish)
+    strategy_exit = build_strategy_exit(
+        settings, app.state.repo, broadcaster=app.state.manager.publish
+    )
 
     app.state.orchestrator = orchestrator
     # A restart kills in-memory confirmation watchers; settle whatever they left behind
@@ -70,6 +73,8 @@ async def _start_ingestion(app: FastAPI, settings: Settings) -> None:
     app.state.recover_task = asyncio.create_task(_safe_recover(orchestrator))
     app.state.ingest_task = asyncio.create_task(orchestrator.run(make_news_source(settings)))
     app.state.backfill_task = asyncio.create_task(backfiller.run())
+    # Dry-run strategy exits, recorded beside the FSM (does not change live behaviour).
+    app.state.strategy_task = asyncio.create_task(strategy_exit.run())
     logger.info(
         "ingestion started (interpreter=%s, news_source_mode=%s, embedder=%s)",
         settings.interpreter,
@@ -87,6 +92,7 @@ async def lifespan(app: FastAPI):
     app.state.orchestrator = None
     app.state.ingest_task = None
     app.state.recover_task = None
+    app.state.strategy_task = None
     app.state.backfill_task = None
 
     if settings.enable_ingestion:
@@ -97,7 +103,8 @@ async def lifespan(app: FastAPI):
     finally:
         if app.state.orchestrator is not None:
             await app.state.orchestrator.aclose()
-        for task in (app.state.ingest_task, app.state.backfill_task, app.state.recover_task):
+        for task in (app.state.ingest_task, app.state.backfill_task,
+                     app.state.recover_task, app.state.strategy_task):
             if task is not None:
                 task.cancel()
         await dispose_engine()
