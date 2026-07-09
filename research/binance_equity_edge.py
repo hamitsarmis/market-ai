@@ -42,8 +42,8 @@ from stocks_feasibility import (  # noqa: E402
     fetch_bars, is_regular_session,
 )
 
-TP_GRID = [0.005, 0.008, 0.012]
-SL_GRID = [0.003, 0.005, 0.008]
+TP_GRID = [0.005, 0.008, 0.012, 0.020]
+SL_GRID = [0.003, 0.005, 0.008, 0.012]
 
 # Ratings that are NOT a directional buy/sell despite the verb "upgrade"/"downgrade".
 # "Upgrades X to Neutral" is not a bullish call; excluding these de-noises the class.
@@ -197,11 +197,23 @@ def main() -> int:
                 print(f"     BASELINE 5m (honest)  {fmt(stats(b['baseline'], fee))}")
                 cells = [(k, stats(v, fee)) for k, v in b.items() if k.startswith("tp")]
                 if cells:
-                    best = max(cells, key=lambda kv: kv[1]["net"])
+                    # FULL grid. A single good cell is a fitted fluke; a grid that is
+                    # positive nearly everywhere is a real exit effect (this is the test
+                    # that validated the crypto exploit strategy — 9/9 beat baseline).
+                    print("     TP/SL grid — net (PF):")
+                    for tp in TP_GRID:
+                        row = []
+                        for sl in SL_GRID:
+                            s = dict(cells)[f"tp{tp*100:g}/sl{sl*100:g}"]
+                            pf = "inf" if s["pf"] is None else f"{s['pf']:.2f}"
+                            row.append(f"{100*s['net']:+7.2f}% ({pf})".rjust(16))
+                        print(f"       TP {tp*100:>4.1f}% " + " ".join(row))
+                    print("               " + " ".join(f"SL {sl*100:g}%".rjust(16) for sl in SL_GRID))
                     pos = sum(1 for _, s in cells if s["net"] > 0)
-                    print(f"     best {best[0]:<12s} (biased) {fmt(best[1])}")
-                    print(f"       ↳ {pos}/{len(cells)} TP/SL cells positive "
-                          f"(if only 1-2, it's a fitted fluke)")
+                    pf1 = sum(1 for _, s in cells if (s["pf"] or 99) > 1.0)
+                    med = sorted(s["net"] for _, s in cells)[len(cells) // 2]
+                    print(f"       ↳ {pos}/{len(cells)} cells net-positive, {pf1}/{len(cells)} PF>1, "
+                          f"median cell {100*med:+.2f}%")
                 if b.get("trail0.5"):
                     print(f"     trail 0.5%            {fmt(stats(b['trail0.5'], fee))}")
 
