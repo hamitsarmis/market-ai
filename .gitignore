@@ -34,3 +34,4 @@ data/*.csv
 # research data caches (large, regenerable)
 research/.cache_*.json
 docs/replication/.cache-independent/
+docs/replication/.cache-final/
