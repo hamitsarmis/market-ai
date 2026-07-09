@@ -1,0 +1,74 @@
+  … 2000 headlines
+  … 4000 headlines
+  … 6000 headlines
+  … 8000 headlines
+  … 10000 headlines
+  … 12000 headlines
+  … 14000 headlines
+  … 16000 headlines
+  … 18000 headlines
+  … 20000 headlines
+  … 22000 headlines
+  … 24000 headlines
+  … 26000 headlines
+  … 28000 headlines
+  … 30000 headlines
+  … 32000 headlines
+  … 34000 headlines
+  … 36000 headlines
+  … 38000 headlines
+  … 40000 headlines
+  … 42000 headlines
+  … 44000 headlines
+  … 46000 headlines
+  … 48000 headlines
+Binance EQUITY perps: 112; earliest listing 2026-01-28
+  48296 headlines
+  downgrade: 6 tradable (perp already listed), 55 dropped (perp not yet listed)
+  upgrade: 37 tradable (perp already listed), 199 dropped (perp not yet listed)
+
+=== downgrade on the PERP book — 6 events, 0 no-klines ===
+  -- intraday
+     BASELINE 5m (honest)  n=3    net    -0.07%  mean +0.028%  win  67%  PF 0.82
+     TP/SL grid — net (PF):
+       TP  0.5%    +0.55% (2.57)     +1.35% (inf)     +1.35% (inf)     +1.35% (inf)
+       TP  0.8%    +0.96% (3.75)    +0.76% (2.39)    +0.46% (1.55)    +0.06% (1.05)
+       TP  1.2%    +1.36% (4.90)    +1.16% (3.12)    +0.86% (2.02)    +0.46% (1.37)
+       TP  2.0%    +0.66% (2.87)    +0.46% (1.83)    +0.16% (1.18)    -0.24% (0.80)
+                        SL 0.3%          SL 0.5%          SL 0.8%          SL 1.2%
+       ↳ 15/16 cells net-positive, median cell +0.76%
+     trail 0.5%            n=3    net    +1.26%  mean +0.468%  win  67%  PF 66.76
+  -- overnight   (perp trades 24/7 — this is a REAL price path)
+     BASELINE 5m (honest)  n=3    net    -0.02%  mean +0.043%  win  67%  PF 0.86
+     TP/SL grid — net (PF):
+       TP  0.5%    -0.25% (0.64)    -0.65% (0.41)    +0.05% (1.06)    -0.35% (0.72)
+       TP  0.8%    +0.05% (1.07)    -0.35% (0.68)    +0.65% (1.76)    +0.25% (1.20)
+       TP  1.2%    +0.45% (1.64)    +0.05% (1.05)    +1.45% (2.71)    +1.05% (1.84)
+       TP  2.0%    +1.25% (2.79)    +0.85% (1.77)    +3.05% (4.59)    +2.65% (3.12)
+                        SL 0.3%          SL 0.5%          SL 0.8%          SL 1.2%
+       ↳ 12/16 cells net-positive, median cell +0.45%
+     trail 0.5%            n=3    net    +0.04%  mean +0.065%  win  33%  PF 1.07
+
+=== upgrade on the PERP book — 37 events, 0 no-klines ===
+  -- intraday
+     BASELINE 5m (honest)  n=19   net    +0.05%  mean +0.053%  win  53%  PF 1.04
+     TP/SL grid — net (PF):
+       TP  0.5%    +2.28% (1.93)    +4.10% (3.07)    +3.38% (2.25)    +2.58% (1.74)
+       TP  0.8%    +1.87% (1.59)    +4.03% (2.31)    +2.71% (1.62)    +1.11% (1.19)
+       TP  1.2%    +3.11% (1.99)    +5.80% (2.88)    +4.48% (2.02)    +2.88% (1.48)
+       TP  2.0%    +4.14% (2.31)    +7.62% (3.47)    +6.30% (2.43)    +4.70% (1.78)
+                        SL 0.3%          SL 0.5%          SL 0.8%          SL 1.2%
+       ↳ 16/16 cells net-positive, median cell +4.03%
+     trail 0.5%            n=19   net    +2.23%  mean +0.168%  win  53%  PF 1.83
+  -- overnight   (perp trades 24/7 — this is a REAL price path)
+     BASELINE 5m (honest)  n=18   net    +0.45%  mean +0.075%  win  50%  PF 1.30
+     TP/SL grid — net (PF):
+       TP  0.5%    +0.29% (1.10)    -0.85% (0.79)    -1.70% (0.66)    -2.02% (0.62)
+       TP  0.8%    +1.29% (1.39)    -0.05% (0.99)    -1.20% (0.80)    +0.08% (1.01)
+       TP  1.2%    +0.50% (1.13)    -1.06% (0.81)    -2.52% (0.65)    -0.70% (0.89)
+       TP  2.0%    +0.43% (1.11)    -1.13% (0.80)    -2.59% (0.64)    -1.10% (0.83)
+                        SL 0.3%          SL 0.5%          SL 0.8%          SL 1.2%
+       ↳ 5/16 cells net-positive, median cell -0.85%
+     trail 0.5%            n=18   net    -0.37%  mean +0.030%  win  39%  PF 0.86
+
+done in 5.8 min. Prices = Binance perp 1m klines (the venue we'd fill on). entry = news+15s; hold ≤60m; 5bps RT; funding not modelled (≤60m holds); fills at level → UPPER bound.

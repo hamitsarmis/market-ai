@@ -1,0 +1,27 @@
+  … 25/126 releases, 24 usable
+  … 50/126 releases, 49 usable
+  … 75/126 releases, 73 usable
+  … 100/126 releases, 97 usable
+126 releases; resolving UVXY with tick prints (first 120s after each)
+
+119 releases with tick data
+
+buffer 0.15%  —  88 unambiguous, 31 ambiguous (1m bar hit both)
+  tick says, on the ambiguous ones: first cross UP 16, DOWN 15
+                  SL 0.3%            SL 0.5%              SL 1%
+  TP  0.5%    -21.62% (0.31)     -20.18% (0.44)     -17.10% (0.58)
+  TP  1.0%    -16.72% (0.51)     -16.81% (0.61)     -15.03% (0.72)
+  TP  2.0%    -16.67% (0.53)     -22.66% (0.53)     -17.35% (0.73)
+    -> 0/9 cells positive  (TICK-RESOLVED, no assumption)
+    at TP2%/SL0.5%:  unambiguous -9.25% (n=70)   ambiguous -13.41% (n=31)
+
+buffer 0.30%  —  105 unambiguous, 14 ambiguous (1m bar hit both)
+  tick says, on the ambiguous ones: first cross UP 10, DOWN 4
+                  SL 0.3%            SL 0.5%              SL 1%
+  TP  0.5%    -20.50% (0.26)     -22.70% (0.33)     -26.27% (0.39)
+  TP  1.0%    -21.40% (0.31)     -18.20% (0.53)     -21.48% (0.59)
+  TP  2.0%    -20.05% (0.38)     -12.66% (0.69)     -15.42% (0.73)
+    -> 0/9 cells positive  (TICK-RESOLVED, no assumption)
+    at TP2%/SL0.5%:  unambiguous -3.98% (n=71)   ambiguous -8.68% (n=14)
+
+(entry = first tick to cross a trigger; exits on 1m bars; fee+slip charged)

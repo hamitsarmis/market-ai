@@ -1,0 +1,68 @@
+  AMD: 251 usable sessions
+  NVDA: 251 usable sessions
+  TSLA: 251 usable sessions
+  AAPL: 251 usable sessions
+  MSFT: 251 usable sessions
+  META: 250 usable sessions
+  GOOGL: 251 usable sessions
+  AMZN: 251 usable sessions
+  INTC: 251 usable sessions
+  MU: 251 usable sessions
+  AVGO: 251 usable sessions
+  QCOM: 241 usable sessions
+  CRM: 228 usable sessions
+  NFLX: 214 usable sessions
+  MRVL: 251 usable sessions
+  SMCI: 251 usable sessions
+  COIN: 251 usable sessions
+  PLTR: 251 usable sessions
+
+4447 symbol-sessions across 18 names
+
+DOES THE 04:00-07:00 MOVE PREDICT 07:00 -> CLOSE?
+  correlation = +0.054
+  |early| >= 0.5%: n=1490  continues  53%  mean signed rest +0.286%
+  |early| >= 1.0%: n= 549  continues  54%  mean signed rest +0.363%
+  |early| >= 2.0%: n= 121  continues  51%  mean signed rest +0.907%
+
+RULE: enter at 07:00 ET in the early move's direction (perp; cash is shut)
+
+  |early| >= 0.5%  (1490 trades)
+                   SL 1%           SL 1.5%
+  TP   2%  -692.29% (0.45)   -568.98% (0.61)
+  TP   3%  -732.94% (0.45)   -633.52% (0.60)
+    -> 0/4 cells positive
+
+  |early| >= 1.0%  (549 trades)
+                   SL 1%           SL 1.5%
+  TP   2%  -348.19% (0.31)   -416.81% (0.36)
+  TP   3%  -395.74% (0.27)   -487.23% (0.31)
+    -> 0/4 cells positive
+
+  |early| >= 2.0%  (121 trades)
+                   SL 1%           SL 1.5%
+  TP   2%   -55.10% (0.47)    -95.60% (0.36)
+  TP   3%   -82.71% (0.30)   -127.71% (0.25)
+    -> 0/4 cells positive
+
+PER SYMBOL at |early| >= 1.0%, TP 3% / SL 1.5% (fixed, no fitting)
+  AMD     n= 49  net  -43.08%  win  18%  PF 0.33
+  NVDA    n= 19  net  -21.32%  win  11%  PF 0.18
+  TSLA    n= 15  net  -19.57%  win   7%  PF 0.07
+  MSFT    n= 10  net   -3.29%  win  40%  PF 0.62
+  META    n=  9  net  -12.71%  win  11%  PF 0.01
+  GOOGL   n=  6  net   -7.93%  win  17%  PF 0.01
+  AMZN    n= 11  net   -6.31%  win  36%  PF 0.34
+  INTC    n= 59  net  -69.63%  win  10%  PF 0.18
+  MU      n= 83  net  -75.14%  win  17%  PF 0.31
+  AVGO    n= 30  net  -28.86%  win  17%  PF 0.25
+  QCOM    n= 31  net  -36.10%  win  10%  PF 0.19
+  CRM     n= 21  net  -19.26%  win  19%  PF 0.23
+  NFLX    n=  7  net   -6.12%  win  29%  PF 0.24
+  MRVL    n= 63  net  -33.30%  win  24%  PF 0.57
+  SMCI    n= 55  net  -22.36%  win  27%  PF 0.65
+  COIN    n= 48  net  -53.07%  win  10%  PF 0.21
+  PLTR    n= 32  net  -28.74%  win  19%  PF 0.31
+
+  0/18 symbols net-positive
+(fee 10bps round-trip = perp taker; fills at the level; cash tape as proxy for the perp's own path)

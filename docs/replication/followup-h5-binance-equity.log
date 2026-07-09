@@ -1,0 +1,100 @@
+  … 2000 headlines
+  … 4000 headlines
+  … 6000 headlines
+  … 8000 headlines
+  … 10000 headlines
+  … 12000 headlines
+  … 14000 headlines
+  … 16000 headlines
+  … 18000 headlines
+  … 20000 headlines
+  … 22000 headlines
+  … 24000 headlines
+  … 26000 headlines
+  … 28000 headlines
+  … 30000 headlines
+  … 32000 headlines
+  … 34000 headlines
+  … 36000 headlines
+  … 38000 headlines
+  … 40000 headlines
+  … 42000 headlines
+  … 44000 headlines
+  … 46000 headlines
+  … 48000 headlines
+  … 50000 headlines
+  … 52000 headlines
+  … 54000 headlines
+  … 56000 headlines
+  … 58000 headlines
+  … 60000 headlines
+  … 62000 headlines
+  … 64000 headlines
+  … 66000 headlines
+  … 68000 headlines
+  … 70000 headlines
+  … 72000 headlines
+  … 74000 headlines
+  … 76000 headlines
+  … 78000 headlines
+  … 80000 headlines
+  … 82000 headlines
+  … 84000 headlines
+  … 86000 headlines
+  … 88000 headlines
+  … 90000 headlines
+  downgrade: 100/147 bars…
+  upgrade: 100/452 bars…
+  upgrade: 200/452 bars…
+  upgrade: 300/452 bars…
+  upgrade: 400/452 bars…
+Binance EQUITY perps: 112 tickers
+archive 2024-07-09 → 2026-07-09 (symbol-filtered)…
+  90234 headlines for those tickers
+  directional candidates: downgrade=147, upgrade=452
+
+=== downgrade (bearish) — 147 headlines, 8 no-bars, 0 sub-$5 ===
+  -- intraday
+     BASELINE 5m (honest)  n=60   net    -3.76%  mean -0.013%  win  43%  PF 0.51
+     TP/SL grid — net (PF):
+       TP  0.5%    +0.38% (1.04)    -1.40% (0.89)    +1.87% (1.15)    +5.07% (1.49)
+       TP  0.8%    +3.93% (1.39)    +2.67% (1.20)    +7.44% (1.57)   +10.96% (1.95)
+       TP  1.2%    +4.81% (1.47)    +3.70% (1.27)   +10.29% (1.74)   +16.61% (2.43)
+       TP  2.0%    +6.64% (1.64)    +5.44% (1.39)   +12.92% (1.93)   +20.47% (2.77)
+                        SL 0.3%          SL 0.5%          SL 0.8%          SL 1.2%
+       ↳ 15/16 cells net-positive, 15/16 PF>1, median cell +5.44%
+     trail 0.5%            n=60   net    +0.99%  mean +0.066%  win  42%  PF 1.09
+  -- overnight   ⚠ opening-gap regime; stops are fiction
+     BASELINE 5m (honest)  n=79   net    -4.28%  mean -0.004%  win  39%  PF 0.66
+     TP/SL grid — net (PF):
+       TP  0.5%    -5.49% (0.66)    -7.98% (0.61)    -8.06% (0.66)   -12.59% (0.55)
+       TP  0.8%    -3.73% (0.78)    -6.91% (0.70)    -6.39% (0.76)    -9.46% (0.69)
+       TP  1.2%    -3.97% (0.78)    -8.04% (0.67)    -7.33% (0.75)   -11.60% (0.66)
+       TP  2.0%    -5.20% (0.73)    -8.87% (0.65)   -11.04% (0.66)   -16.51% (0.57)
+                        SL 0.3%          SL 0.5%          SL 0.8%          SL 1.2%
+       ↳ 0/16 cells net-positive, 0/16 PF>1, median cell -7.98%
+     trail 0.5%            n=79   net    +1.82%  mean +0.073%  win  35%  PF 1.13
+
+=== upgrade (bullish) — 452 headlines, 69 no-bars, 1 sub-$5 ===
+  -- intraday
+     BASELINE 5m (honest)  n=153  net   -12.66%  mean -0.033%  win  39%  PF 0.44
+     TP/SL grid — net (PF):
+       TP  0.5%    -0.38% (0.99)    +2.05% (1.07)    -1.90% (0.95)    -3.77% (0.90)
+       TP  0.8%    -3.10% (0.90)    -0.76% (0.98)    -5.10% (0.88)   -10.21% (0.79)
+       TP  1.2%    -3.73% (0.88)    +1.54% (1.04)    +1.46% (1.03)    -7.21% (0.86)
+       TP  2.0%    -0.65% (0.98)    +5.22% (1.15)    +7.62% (1.18)    -1.05% (0.98)
+                        SL 0.3%          SL 0.5%          SL 0.8%          SL 1.2%
+       ↳ 5/16 cells net-positive, 5/16 PF>1, median cell -0.76%
+     trail 0.5%            n=153  net    -0.70%  mean +0.045%  win  40%  PF 0.97
+  -- overnight   ⚠ opening-gap regime; stops are fiction
+     BASELINE 5m (honest)  n=229  net   -11.40%  mean +0.000%  win  38%  PF 0.69
+     TP/SL grid — net (PF):
+       TP  0.5%   -18.55% (0.62)   -22.30% (0.63)   -36.86% (0.53)   -40.78% (0.53)
+       TP  0.8%   -19.71% (0.63)   -23.58% (0.65)   -40.55% (0.54)   -44.92% (0.54)
+       TP  1.2%   -23.03% (0.59)   -30.50% (0.58)   -50.01% (0.48)   -50.88% (0.52)
+       TP  2.0%   -19.40% (0.66)   -26.70% (0.64)   -46.05% (0.53)   -44.23% (0.60)
+                        SL 0.3%          SL 0.5%          SL 0.8%          SL 1.2%
+       ↳ 0/16 cells net-positive, 0/16 PF>1, median cell -30.50%
+     trail 0.5%            n=229  net   -17.04%  mean -0.024%  win  34%  PF 0.63
+
+done in 14.7 min. entry = news+15s (first 1m bar open); hold ≤60m; cost 5bps RT; TP/SL fill at level; perp basis/funding NOT modelled → UPPER bound.
