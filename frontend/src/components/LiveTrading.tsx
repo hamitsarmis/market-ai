@@ -383,7 +383,11 @@ function StrategyPanel({ s, onFocus }: { s: StrategyConfig; onFocus: () => void 
         validated {s.backtest_date}: net{" "}
         <span className={s.backtest_net >= 0 ? "text-bull" : "text-bear"}>{pct(s.backtest_net)}</span>{" "}
         over n={s.backtest_n} — small unique sample; TP/SL targets shown per {s.event_type} trade
-        below. Dry-run only, no orders.
+        below.
+      </div>
+      <div className="mt-1 text-xs text-amber-300/80">
+        Not the live path. The bot still trades macro_regime/exploit/depeg/regulation, waits for
+        price confirmation, and applies no TP/SL. This is analysis only — no orders.
       </div>
     </div>
   );

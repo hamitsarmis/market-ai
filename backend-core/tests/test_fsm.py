@@ -237,3 +237,22 @@ async def test_recover_pending_rearms_watcher_when_deadline_in_future():
     assert settled == 0  # nothing settled...
     assert len(orch._tasks) == 1  # ...a watcher was re-armed instead
     await orch.aclose()
+
+
+async def test_live_fsm_does_not_use_the_exploit_strategy():
+    """Guard the analysis/live split: the live FSM trades every tradable category and
+    waits for confirmation. It must NOT silently start following exploit-strategy.yaml
+    (exploit-only, news-anchored, TP/SL) — that's a display layer."""
+    from intelligence.config import load_strategy
+
+    strategy = load_strategy()
+    assert strategy.event_type == "exploit" and strategy.entry == "news"
+
+    # a macro_regime signal is OUT of the strategy but MUST still trade live...
+    sig = await _orch(_interp(event_type="macro_regime")).handle_news(_news())
+    assert sig.state == "PENDING_CONFIRMATION"  # traded, and waiting for confirmation
+    assert sig.confirm_deadline is not None     # i.e. NOT news-anchored/instant
+
+    # ...and an exploit signal goes through the same confirmation wait, no TP/SL.
+    sig = await _orch(_interp(event_type="exploit")).handle_news(_news())
+    assert sig.state == "PENDING_CONFIRMATION"

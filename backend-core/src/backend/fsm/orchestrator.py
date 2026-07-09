@@ -7,6 +7,13 @@ PolicyConfig (loaded from policy/). The live confirmation watcher reuses
 ``intelligence.confirmation.simulate_confirmation`` over a recent kline window, so it
 runs the exact same criteria as the backtest. Every transition is persisted and
 broadcast over the WS.
+
+THIS is the live trading path, and it reads ``policy/confirmation-policy.yaml`` ONLY:
+it trades every tradable_event_types entry (macro_regime, exploit, depeg, regulation),
+it WAITS for price confirmation, and it has no take-profit / stop-loss / max-hold.
+``policy/exploit-strategy.yaml`` (exploit-only, news-anchored, TP/SL) is an analysis +
+dashboard layer and does NOT affect anything here. Changing the live behaviour means
+changing this file and confirmation-policy.yaml.
 """
 
 from __future__ import annotations
