@@ -56,10 +56,14 @@ EVENTS = {
                        r"rate decision|interest rate decision)\b", re.I),
     "NFP": re.compile(r"\b(nonfarm|non-farm|jobs report|payrolls|unemployment rate)\b", re.I),
 }
-SYMBOLS = ["SPY", "QQQ"]
-BUFFERS = [0.0005, 0.0010, 0.0020]     # how far from P the triggers sit
-TPS = [0.002, 0.004, 0.008]
-SLS = [0.001, 0.002, 0.004]
+# Index ETFs move ~0.15% on a macro print — below the 0.14% round-trip cost, so the
+# straddle cannot win there no matter how the exits are tuned. The only lever is the
+# instrument: TQQQ/SQQQ are 3x, UVXY is vol itself. Cost is a fixed % of notional, so
+# tripling the move triples the move/cost ratio. All three have Binance perps.
+SYMBOLS = ["TQQQ", "SQQQ", "UVXY"]
+BUFFERS = [0.0015, 0.0030, 0.0060]     # how far from P the triggers sit
+TPS = [0.005, 0.010, 0.020]
+SLS = [0.003, 0.005, 0.010]
 HOLD_MIN = 60
 
 
@@ -105,8 +109,19 @@ def bars(client, symbol, t0, minutes) -> list[dict]:
     return r.json().get("bars", {}).get(symbol, [])
 
 
-def straddle(bs: list[dict], t0: datetime, buf: float, tp: float, sl: float, slip: float):
-    """Returns (ret, tag). Conservative on the unknowable intrabar order."""
+def straddle(bs: list[dict], t0: datetime, buf: float, tp: float, sl: float, slip: float,
+             whipsaw: str = "adverse"):
+    """Returns (ret, tag).
+
+    `whipsaw` decides what to assume when ONE 1m bar touches both triggers — the intrabar
+    order is unknowable at this resolution:
+      "adverse"     -> we were filled on the side the bar closed against (worst case)
+      "optimistic"  -> filled on the side it closed toward (best case)
+      "skip"        -> exclude the event entirely (no assumption; smaller, clean sample)
+    Reporting only "adverse" rigs the answer: at a 0.05% buffer nearly every release
+    touches both, so every trade becomes a forced loser. The truth lies between the
+    bounds, and if they disagree the honest answer is "1m bars cannot decide this".
+    """
     pre = [b for b in bs if datetime.fromisoformat(b["t"].replace("Z", "+00:00")) < t0]
     post = [b for b in bs if datetime.fromisoformat(b["t"].replace("Z", "+00:00")) >= t0][:HOLD_MIN]
     if not pre or len(post) < 3:
@@ -118,9 +133,10 @@ def straddle(bs: list[dict], t0: datetime, buf: float, tp: float, sl: float, sli
     for i, b in enumerate(post):
         hit_up, hit_dn = b["h"] >= up, b["l"] <= dn
         if hit_up and hit_dn:
-            # both triggers inside one bar: order unknowable. Assume we were filled on the
-            # side the bar then closed AGAINST — the adverse reading.
-            direction = -1 if b["c"] >= p else 1
+            if whipsaw == "skip":
+                return None
+            toward = 1 if b["c"] >= p else -1
+            direction = toward if whipsaw == "optimistic" else -toward
             entry = up if direction > 0 else dn
         elif hit_up:
             direction, entry = 1, up
@@ -149,6 +165,7 @@ def main() -> int:
     ap.add_argument("--days", type=int, default=730)
     ap.add_argument("--fee-bps", type=float, default=10.0)
     ap.add_argument("--slip-bps", type=float, default=2.0)
+    ap.add_argument("--symbols", default=",".join(SYMBOLS))
     a = ap.parse_args()
     fee, slip = a.fee_bps / 10_000.0, a.slip_bps / 10_000.0
 
@@ -157,17 +174,20 @@ def main() -> int:
     start = end - timedelta(days=a.days)
 
     with httpx.Client(headers=_headers(kid, ksec)) as c:
+        cache_all: dict = {}
         rel = scan_releases(c, start, end)
         counts: dict[str, int] = defaultdict(int)
         for k in rel:
             counts[k.split("|")[0]] += 1
         print(f"{len(rel)} releases: {dict(counts)}  (cache: {CACHE})\n")
 
-        for sym in SYMBOLS:
-            print(f"=== {sym} — breakout straddle, no direction forecast ===")
+        for sym in a.symbols.split(","):
+          for mode in ("adverse", "optimistic", "skip"):
+            print(f"=== {sym} — breakout straddle, no direction forecast "
+                  f"[whipsaw={mode}] ===")
             print(f"  entry = stop orders at +-buffer from the pre-release close; "
                   f"fee {a.fee_bps:g}bps, slip {a.slip_bps:g}bps/leg")
-            cache_bars = {}
+            cache_bars = cache_all.setdefault(sym, {})
             for buf in BUFFERS:
                 print(f"\n  buffer {100*buf:.2f}%")
                 print("        " + "  ".join(f"SL {100*s:g}%".rjust(15) for s in SLS))
@@ -183,7 +203,7 @@ def main() -> int:
                             bs = cache_bars[key]
                             if len(bs) < 5:
                                 continue
-                            out = straddle(bs, t0, buf, tp, sl, slip)
+                            out = straddle(bs, t0, buf, tp, sl, slip, whipsaw=mode)
                             if out is None:
                                 continue
                             r, tag = out
