@@ -29,3 +29,6 @@ data/*.csv
 *.swp
 .idea/
 .vscode/
+
+# research data caches (large, regenerable)
+research/.cache_*.json
