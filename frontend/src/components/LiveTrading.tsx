@@ -52,12 +52,34 @@ type Trade = {
   entryTime: string;
   title?: string;
   outcome: Signal["outcome"];
+  exit: StrategyExit | null;   // strategy mode: the realized TP/SL exit
+  lag: number | null;          // confirmed mode: direction-adjusted entry slippage
 };
 
 function outcomeReturn(o: Signal["outcome"], horizon: string): number | null {
   if (!o || typeof o !== "object") return null;
   const v = (o as Record<string, unknown>)[horizon];
   return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+// The realized strategy exit, written by the backend's StrategyExitFiller: entry at the
+// first post-news bar, exit on TP / SL / max-hold, walked over the real 1m price path,
+// net of fees. This is a P&L that was actually attainable — unlike outcome[5m], which is
+// anchored at the news instant.
+type StrategyExit = { ret: number; net: number; reason: string; entry: number };
+
+function strategyExit(o: Signal["outcome"]): StrategyExit | null {
+  if (!o || typeof o !== "object") return null;
+  const r = (o as Record<string, unknown>)["strategy"];
+  if (!r || typeof r !== "object") return null;
+  const rec = r as Record<string, unknown>;
+  if (typeof rec.net !== "number" || typeof rec.ret !== "number") return null;
+  return {
+    ret: rec.ret,
+    net: rec.net,
+    reason: String(rec.reason ?? "?"),
+    entry: typeof rec.entry === "number" ? rec.entry : 0,
+  };
 }
 
 type Anchor = "news" | "confirmation";
@@ -88,19 +110,48 @@ function toTrade(s: Signal, anchor: Anchor): Trade {
     entryTime: news ? s.created_at : (s.confirmation?.confirmed_at ?? s.created_at),
     title: s.title || undefined,
     outcome: s.outcome,
+    exit: strategyExit(s.outcome),
+    lag: entryLag(s),
   };
 }
 
-// Direction-adjusted realized P&L at EXIT_HORIZON. null while the trade is still
-// "open" — the horizon hasn't elapsed / backfill hasn't written the checkpoint yet.
-function realizedPnl(t: Trade): number | null {
+// How much of the move had ALREADY happened by the time the FSM confirmed and entered.
+// outcome[] is anchored at the news; the confirmed path enters at price_at_confirm, so
+// this slice of the "profit" was never capturable. Direction-adjusted.
+function entryLag(s: Signal): number | null {
+  const sig = signalPrice(s);
+  const conf = confirmPrice(s);
+  if (sig == null || conf == null || sig <= 0) return null;
+  const raw = (conf - sig) / sig;
+  return s.direction === "bearish" ? -raw : raw;
+}
+
+// The HONEST, attainable P&L for a trade, per mode. Both are net of fees.
+//
+// strategy mode  -> the recorded TP/SL exit (backend walked the real 1m path). Exact.
+// confirmed mode -> outcome[5m] is anchored at the NEWS, but the FSM entered at the
+//   confirmation price, so the entry lag was never capturable: subtract it, then
+//   subtract the round-trip fee. Approximate (assumes the 5m exit price is unchanged),
+//   but far closer to reality than the raw news-anchored number, which flattered the
+//   confirmed path by ~+12.9% across 73 trades.
+function realizedPnl(t: Trade, s: StrategyConfig | null, strategyView: boolean): number | null {
+  if (strategyView) return t.exit ? t.exit.net : null;
+  const raw = outcomeReturn(t.outcome, EXIT_HORIZON);
+  if (raw == null) return null;
+  const gross = t.direction === "bearish" ? -raw : raw;
+  const fee = s?.fee_roundtrip ?? 0;
+  return gross - (t.lag ?? 0) - fee;
+}
+
+// Gross, news-anchored — what the dashboard used to display as "P&L".
+function newsAnchoredPnl(t: Trade): number | null {
   const raw = outcomeReturn(t.outcome, EXIT_HORIZON);
   if (raw == null) return null;
   return t.direction === "bearish" ? -raw : raw;
 }
 
-function isOpen(t: Trade): boolean {
-  return realizedPnl(t) == null;
+function isOpen(t: Trade, strategyView: boolean): boolean {
+  return strategyView ? t.exit == null : newsAnchoredPnl(t) == null;
 }
 
 // Exit price implied by the raw return at EXIT_HORIZON (for display only).
@@ -124,8 +175,8 @@ function excursions(t: Trade): { mfe: number | null; mae: number | null } {
   return { mfe: Math.max(0, ...adj), mae: Math.min(0, ...adj) };
 }
 
-function heldLabel(t: Trade): string {
-  if (!isOpen(t)) return EXIT_HORIZON; // closed trades held exactly the horizon
+function heldLabel(t: Trade, strategyView = false): string {
+  if (!isOpen(t, strategyView)) return strategyView ? "≤hold" : EXIT_HORIZON;
   const mins = Math.max(0, Math.round((Date.now() - new Date(t.entryTime).getTime()) / 60000));
   if (mins < 60) return `${mins}m`;
   const h = Math.floor(mins / 60);
@@ -189,9 +240,11 @@ export function LiveTrading() {
 
   // In strategy view every trade is the one event_type — no per-category filter.
   const trades = strategyView || filter === "all" ? allTrades : allTrades.filter((t) => t.eventType === filter);
-  const open = trades.filter(isOpen);
-  const closed = trades.filter((t) => !isOpen(t));
-  const stats = computeStats(closed.map(realizedPnl).filter((x): x is number => x != null));
+  const open = trades.filter((t) => isOpen(t, strategyView));
+  const closed = trades.filter((t) => !isOpen(t, strategyView));
+  const stats = computeStats(
+    closed.map((t) => realizedPnl(t, strategy, strategyView)).filter((x): x is number => x != null),
+  );
 
   // Live prices for the open (<5m) trades — direct Binance stream, tab-session only.
   const livePrices = useBinancePrices(open.map((t) => t.instrument));
@@ -266,7 +319,7 @@ export function LiveTrading() {
         )}
         {stats.total != null && (
           <span className="text-slate-400">
-            total P&amp;L{" "}
+            net P&amp;L{" "}
             <span className={stats.total >= 0 ? "text-bull" : "text-bear"}>{pct(stats.total)}</span>
           </span>
         )}
@@ -274,6 +327,23 @@ export function LiveTrading() {
       </div>
 
       {strategy && <StrategyPanel s={strategy} onFocus={() => setMode("strategy")} />}
+
+      <div className="text-xs text-slate-500">
+        {strategyView ? (
+          <>
+            P&amp;L = the recorded TP/SL exit walked over the real 1m price path, entered at
+            the first bar after the news, net of {pct(strategy?.fee_roundtrip ?? 0)} fees. This is
+            attainable.
+          </>
+        ) : (
+          <>
+            P&amp;L = 5m return <span className="text-slate-400">minus the entry lag</span> (the FSM
+            enters at the confirmation price, ~30–150s after the news — that part of the move was
+            never capturable) <span className="text-slate-400">minus fees</span>. The gross
+            news-anchored number is shown separately and is NOT attainable.
+          </>
+        )}
+      </div>
 
       {/* event_type filter — only in the confirmed view (strategy view is one type) */}
       {!strategyView && (
@@ -323,6 +393,7 @@ export function LiveTrading() {
                     "exit",
                     "held",
                     "P&L",
+                    ...(strategyView ? [] : ["gross(news)"]),
                     "MFE",
                     "MAE",
                     "status",
@@ -332,13 +403,17 @@ export function LiveTrading() {
                       key={h}
                       className="py-2 pr-4 font-normal"
                       title={
-                        h === "MFE"
+                        h === "gross(news)"
+                          ? "The old, news-anchored number: what you'd have made entering the instant the news printed. Not attainable — the FSM waits for confirmation."
+                          : h === "P&L"
+                            ? strategyView
+                              ? "Realized TP/SL exit over the real 1m path, net of fees."
+                              : "5m return minus entry lag minus fees — what the confirmed path could actually have kept."
+                            : h === "MFE"
                           ? "Max favorable excursion — best the trade ran in its favor (approx: 5m/15m/1h/4h checkpoints)"
                           : h === "MAE"
                             ? "Max adverse excursion — worst the trade ran against it (approx: 5m/15m/1h/4h checkpoints)"
-                            : h === "P&L"
-                              ? `Direction-adjusted return at the ${EXIT_HORIZON} exit (exact at the checkpoint)`
-                              : undefined
+                            : undefined
                       }
                     >
                       {h}
@@ -351,8 +426,9 @@ export function LiveTrading() {
                   <TradeRow
                     key={t.id}
                     t={t}
-                    live={isOpen(t) ? liveOf(t) : NO_LIVE}
+                    live={isOpen(t, strategyView) ? liveOf(t) : NO_LIVE}
                     strategy={strategy}
+                    strategyView={strategyView}
                   />
                 ))}
               </tbody>
@@ -468,13 +544,16 @@ function OpenCard({ t, live }: { t: Trade; live: Live }) {
   );
 }
 
-function TradeRow({ t, live, strategy }: { t: Trade; live: Live; strategy: StrategyConfig | null }) {
-  const open = isOpen(t);
-  // Open rows show live (unrealized) values; closed rows show the checkpoint ones.
-  const pl = open ? live.pnl : realizedPnl(t);
+function TradeRow({ t, live, strategy, strategyView }: {
+  t: Trade; live: Live; strategy: StrategyConfig | null; strategyView: boolean;
+}) {
+  const open = isOpen(t, strategyView);
+  // Open rows show live (unrealized) values; closed rows show the attainable realized P&L.
+  const pl = open ? live.pnl : realizedPnl(t, strategy, strategyView);
   const { mfe, mae } = open ? live : excursions(t);
   const ex = open ? live.price : exitPrice(t); // open: current price; closed: 5m exit
   const lv = tpslLevels(t, strategy);
+  const gross = newsAnchoredPnl(t);
   return (
     <tr className="border-t border-slate-800 text-slate-300">
       <td className="whitespace-nowrap py-2 pr-4" title={t.title || undefined}>
@@ -498,11 +577,18 @@ function TradeRow({ t, live, strategy }: { t: Trade; live: Live; strategy: Strat
         )}
       </td>
       <td className="py-2 pr-4 font-mono">{ex == null ? "—" : ex.toFixed(2)}</td>
-      <td className="py-2 pr-4 text-slate-400">{heldLabel(t)}</td>
+      <td className="py-2 pr-4 text-slate-400">
+        {open ? heldLabel(t, strategyView) : (t.exit?.reason ?? heldLabel(t, strategyView))}
+      </td>
       {pl == null ? (
         <td className="py-2 pr-4 text-slate-600">—</td>
       ) : (
         <td className={`py-2 pr-4 ${pl >= 0 ? "text-bull" : "text-bear"}`}>{pct(pl)}</td>
+      )}
+      {!strategyView && (
+        <td className="py-2 pr-4 font-mono text-[11px] text-slate-600" title="news-anchored, not attainable">
+          {gross == null ? "—" : pct(gross)}
+        </td>
       )}
       <td className="py-2 pr-4 font-mono text-bull">{mfe == null ? "—" : pct(mfe)}</td>
       <td className="py-2 pr-4 font-mono text-bear">{mae == null ? "—" : pct(mae)}</td>
