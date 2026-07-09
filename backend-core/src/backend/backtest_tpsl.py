@@ -112,24 +112,53 @@ async def _load_trades_with_bars(
     return trades
 
 
+def _stats(rets: list[float]) -> dict:
+    """Fee-adjusted per-trade stats. Win rate / profit factor are computed NET (each
+    trade pays the round-trip fee), because a gross-positive trade that can't cover
+    the fee is a loser in reality."""
+    n = len(rets)
+    gross = sum(rets)
+    if n == 0:
+        return {"n": 0, "gross": 0.0, "net": 0.0, "win_rate": 0.0, "pf": None,
+                "avg_win": 0.0, "avg_loss": 0.0}
+    net_rets = [r - FEE_ROUNDTRIP for r in rets]
+    wins = [r for r in net_rets if r > 0]
+    losses = [r for r in net_rets if r < 0]
+    gp, gl = sum(wins), -sum(losses)
+    return {
+        "n": n,
+        "gross": gross,
+        "net": gross - n * FEE_ROUNDTRIP,
+        "win_rate": len(wins) / n,
+        "pf": (gp / gl) if gl > 0 else None,  # None = no losers (undefined)
+        "avg_win": (gp / len(wins)) if wins else 0.0,
+        "avg_loss": (-gl / len(losses)) if losses else 0.0,
+    }
+
+
+def _fmt_stats(s: dict) -> str:
+    pf = "inf" if s["pf"] is None else f"{s['pf']:.2f}"
+    return (
+        f"win {100*s['win_rate']:.0f}%  PF {pf}  "
+        f"avgW {100*s['avg_win']:+.2f}%  avgL {100*s['avg_loss']:+.2f}%"
+    )
+
+
 def _sweep(trades: list[dict], tp: float, sl: float, max_hold_bars: int, same_bar: str = "sl") -> dict:
-    total = 0.0
+    rets: list[float] = []
     reasons = {"tp": 0, "sl": 0, "time": 0}
     for t in trades:
         r = simulate_tp_sl(
             t["bars"], t["entry"], t["direction"], tp=tp, sl=sl,
             max_hold_bars=max_hold_bars, same_bar=same_bar,
         )
-        total += r.ret
+        rets.append(r.ret)
         reasons[r.reason] += 1
-    n = len(trades)
-    return {"n": n, "gross": total, "net": total - n * FEE_ROUNDTRIP, "reasons": reasons}
+    return {**_stats(rets), "reasons": reasons}
 
 
 def _baseline(trades: list[dict]) -> dict:
-    xs = [t["base5"] for t in trades if t["base5"] is not None]
-    gross = sum(xs)
-    return {"n": len(xs), "gross": gross, "net": gross - len(xs) * FEE_ROUNDTRIP}
+    return _stats([t["base5"] for t in trades if t["base5"] is not None])
 
 
 def _report(label: str, trades: list[dict], max_hold_bars: int) -> None:
@@ -137,7 +166,7 @@ def _report(label: str, trades: list[dict], max_hold_bars: int) -> None:
     print(f"\n=== {label}  (n={len(trades)}) ===")
     print(
         f"  baseline fixed-5m exit:   gross {100*base['gross']:+.2f}%   "
-        f"net {100*base['net']:+.2f}%"
+        f"net {100*base['net']:+.2f}%   {_fmt_stats(base)}"
     )
     print("  TP/SL grid — net, fee-adjusted (conservative SL-first tie-break):")
     print("        " + "  ".join(f"SL {int(sl*1000)/10:g}%".rjust(9) for sl in SL_GRID))
@@ -156,7 +185,8 @@ def _report(label: str, trades: list[dict], max_hold_bars: int) -> None:
         opt = _sweep(trades, best["tp"], best["sl"], max_hold_bars, same_bar="tp")
         print(
             f"  best conservative: TP {best['tp']*100:.1f}% / SL {best['sl']*100:.1f}%  "
-            f"net {100*best['net']:+.2f}%  (tp={rr['tp']} sl={rr['sl']} time={rr['time']})"
+            f"net {100*best['net']:+.2f}%  {_fmt_stats(best)}  "
+            f"(tp={rr['tp']} sl={rr['sl']} time={rr['time']})"
         )
         print(
             f"  same knobs, optimistic tie-break: net {100*opt['net']:+.2f}%  "
@@ -169,7 +199,7 @@ def _report_tp_only(label: str, trades: list[dict]) -> None:
     locks winners early without cutting losers in the intra-trade noise."""
     base = _baseline(trades)
     print(f"\n=== {label} — TP-only, NO stop-loss  (n={len(trades)}) ===")
-    print(f"  baseline fixed-5m exit: net {100*base['net']:+.2f}%")
+    print(f"  baseline fixed-5m exit: net {100*base['net']:+.2f}%   {_fmt_stats(base)}")
     print("  net, fee-adjusted:")
     print("           " + "  ".join(f"TP {tp*100:.1f}%".rjust(9) for tp in TP_GRID))
     best = None
@@ -185,27 +215,27 @@ def _report_tp_only(label: str, trades: list[dict]) -> None:
         rr = best["reasons"]
         print(
             f"  best: TP {best['tp']*100:.1f}% / hold {best['hold']}m  "
-            f"net {100*best['net']:+.2f}%  (tp={rr['tp']} time={rr['time']})"
+            f"net {100*best['net']:+.2f}%  {_fmt_stats(best)}  "
+            f"(tp={rr['tp']} time={rr['time']})"
         )
 
 
 def _sweep_trailing(trades: list[dict], trail: float, arm: float, max_hold_bars: int) -> dict:
-    total = 0.0
+    rets: list[float] = []
     reasons = {"trail": 0, "time": 0}
     for t in trades:
         r = simulate_trailing(
             t["bars"], t["entry"], t["direction"], trail=trail, max_hold_bars=max_hold_bars, arm=arm
         )
-        total += r.ret
+        rets.append(r.ret)
         reasons[r.reason] = reasons.get(r.reason, 0) + 1
-    n = len(trades)
-    return {"n": n, "gross": total, "net": total - n * FEE_ROUNDTRIP, "reasons": reasons}
+    return {**_stats(rets), "reasons": reasons}
 
 
 def _report_trailing(label: str, trades: list[dict], max_hold_bars: int) -> None:
     base = _baseline(trades)
     print(f"\n=== {label} — TRAILING stop  (n={len(trades)}) ===")
-    print(f"  baseline fixed-5m exit: net {100*base['net']:+.2f}%")
+    print(f"  baseline fixed-5m exit: net {100*base['net']:+.2f}%   {_fmt_stats(base)}")
     print("  net, fee-adjusted:")
     print("           " + "  ".join(f"trail {t*100:.1f}%".rjust(9) for t in TRAIL_GRID))
     best = None
@@ -221,7 +251,8 @@ def _report_trailing(label: str, trades: list[dict], max_hold_bars: int) -> None
         rr = best["reasons"]
         print(
             f"  best: trail {best['trail']*100:.1f}% / arm {best['arm']*100:.1f}%  "
-            f"net {100*best['net']:+.2f}%  (trail={rr.get('trail',0)} time={rr.get('time',0)})"
+            f"net {100*best['net']:+.2f}%  {_fmt_stats(best)}  "
+            f"(trail={rr.get('trail',0)} time={rr.get('time',0)})"
         )
 
 
