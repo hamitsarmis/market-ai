@@ -35,6 +35,15 @@ DEFAULT_EVENT_KEYWORDS: frozenset[str] = frozenset(
         "fed", "fomc", "rate", "rates", "cpi", "inflation", "interest", "jobs",
         "employment", "recession", "gdp", "powell", "ecb", "tariff", "tariffs",
         "yield", "yields", "hike", "hikes", "cut", "cuts",
+        # macro_regime — geopolitics. Risk-on/risk-off shocks (war, escalation,
+        # ceasefire) move crypto as a risk asset, but were invisible to this filter
+        # unless the headline happened to name BTC/ETH. The interpreter labels them
+        # macro_regime. Chosen to avoid finance homonyms: "strike" (strike price,
+        # labour strike) and "conflict" (conflict of interest) are deliberately OUT;
+        # "airstrike"/"escalation" carry the meaning without the ambiguity.
+        "war", "invasion", "invade", "airstrike", "airstrikes", "missile", "missiles",
+        "ceasefire", "truce", "escalation", "military", "nuclear", "troops",
+        "geopolitical", "iran", "israel", "russia", "ukraine", "china", "taiwan",
         # exploit
         "hack", "hacked", "exploit", "exploited", "drained", "breach", "breached",
         "stolen", "vulnerability", "compromised", "attacker", "rug", "rugpull",
