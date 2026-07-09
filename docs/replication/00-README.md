@@ -45,12 +45,40 @@ same place.
 argued into a win. Read it before you measure anything. It is the part of this exercise I
 am least sure I applied consistently, and the part where a second opinion is worth most.
 
-## Output
+## Workflow — the order is the point
 
-Write your findings to `docs/replication/RESULTS-INDEPENDENT.md` in the same shape as the
-hypothesis list. Then, and only then, open the sealed file and write a third document
-comparing the two: where you agree, where you differ, and — most importantly — whether any
-difference comes from a bug in one of the implementations or from a defensible modelling
-choice.
+The sealing only works if these happen in sequence. Each step ends with a file written to
+disk, so the order is auditable afterwards from git history.
+
+**Step 0 — calibrate.** Work through `04-verify-the-instrument.md` first. Write
+`RESULTS-CALIBRATION.md`: does your harness return nothing on pure noise, and find a
+planted edge? If it fails either, fix it before measuring anything real. A harness that has
+not been calibrated can neither condemn a strategy nor exonerate one.
+
+**Step 1 — measure, blind.** Implement from `01-hypotheses.md` and `02-data-sources.md`
+alone, applying `03-decision-rules.md`. Do not open `RESULTS-SEALED.md`. Do not read
+`research/*.py`.
+
+**Step 2 — commit your numbers.** Write `RESULTS-INDEPENDENT.md`, one section per
+hypothesis, in the same shape as the hypothesis list. Include the results you discarded and
+the modelling choices you made where the spec left them open. **Commit it to git before
+step 3.** That timestamp is what makes the rest credible.
+
+**Step 3 — break the seal.** Now read `RESULTS-SEALED.md`.
+
+**Step 4 — compare.** Write `COMPARISON.md`:
+
+- **Agreements.** Which conclusions match, and did you reach them by the same route or a
+  different one? Agreement by a different route is worth far more than agreement by the
+  same one.
+- **Disagreements.** For each, decide: is this a **bug** in one implementation, or a
+  **defensible modelling choice** that happens to move the answer? Say which, and show the
+  line of reasoning or the line of code.
+- **Verdict per hypothesis:** confirmed / refuted / undecidable with this data.
+- **What neither of us checked.**
+
+Then, if a disagreement turns out to be a bug in mine, open `research/` and point at it.
 
 If you find that I was wrong, say so plainly. That is the outcome this repo needs most.
+
+A prompt you can hand to the replicating agent verbatim is in `PROMPT.md`.
