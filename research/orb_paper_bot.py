@@ -303,6 +303,25 @@ def manage(alp: Alpaca, plan: dict, day) -> None:
     record_results(alp, plan, day)
 
 
+def excursions(alp: Alpaca, symbol: str, t_in: str, t_out: str,
+               entry_px: float, d: int) -> tuple[float | None, float | None]:
+    """MFE/MAE in bps between the entry and exit fills, from 1-min bars.
+    Alpaca has no native MFE/MAE; this derives it. Sign-adjusted: favorable >= 0."""
+    try:
+        a = datetime.fromisoformat(t_in.replace("Z", "+00:00"))
+        b = datetime.fromisoformat(t_out.replace("Z", "+00:00"))
+    except Exception:
+        return None, None
+    bars = alp.bars(symbol, "1Min", a, b + timedelta(minutes=1))
+    if not bars:
+        return None, None
+    mfe = mae = 0.0
+    for bb in bars:
+        mfe = max(mfe, d * ((bb["h"] if d > 0 else bb["l"]) - entry_px) / entry_px)
+        mae = min(mae, d * ((bb["l"] if d > 0 else bb["h"]) - entry_px) / entry_px)
+    return round(1e4 * mfe, 1), round(1e4 * mae, 1)
+
+
 def record_results(alp: Alpaca, plan: dict, day) -> None:
     """Pull the day's closed orders and log realised R per symbol (spread included)."""
     start = datetime.combine(day, OR_OPEN, tzinfo=ET).astimezone(timezone.utc)
@@ -322,17 +341,21 @@ def record_results(alp: Alpaca, plan: dict, day) -> None:
         entry_px = legs[0]["px"]
         exit_px = legs[-1]["px"]
         d = 1 if st["dir"] == "buy" else -1
+        mfe, mae = excursions(alp, sym, legs[0]["at"], legs[-1]["at"], entry_px, d)
         if st.get("type") == "gap":
             ret = d * (exit_px - entry_px) / entry_px
             log("result", symbol=sym, kind="gap", dir=st["dir"], entry=entry_px,
                 exit=exit_px, gap_pct=st.get("gap_pct"),
-                ret_bps=round(1e4 * ret, 1),
+                ret_bps=round(1e4 * ret, 1), mfe_bps=mfe, mae_bps=mae,
                 open_slip=round(d * (entry_px - st["ref_open"]), 4))
         else:
             realised_R = d * (exit_px - entry_px) / st["R"]
+            mfe_R = round(mfe / 1e4 * entry_px / st["R"], 2) if mfe is not None else None
+            mae_R = round(mae / 1e4 * entry_px / st["R"], 2) if mae is not None else None
             log("result", symbol=sym, kind="orb", dir=st["dir"], entry=entry_px,
                 exit=exit_px, R_dollars=round(st["R"], 4),
-                realised_R=round(realised_R, 3), or_level=round(st["level"], 2),
+                realised_R=round(realised_R, 3), mfe_R=mfe_R, mae_R=mae_R,
+                or_level=round(st["level"], 2),
                 entry_slip=round(d * (entry_px - st["level"]), 4))
 
 
