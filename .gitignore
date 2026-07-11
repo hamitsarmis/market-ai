@@ -35,3 +35,4 @@ data/*.csv
 research/.cache_*.json
 docs/replication/.cache-independent/
 docs/replication/.cache-final/
+research/data/
