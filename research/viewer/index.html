@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSS Trade Viewer — Session Sweep &amp; MSS</title>
+<style>
+  :root {
+    --bg: #131722; --panel: #1e222d; --border: #2a2e39;
+    --text: #d1d4dc; --muted: #787b86;
+    --up: #26a69a; --down: #ef5350; --accent: #2962ff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 13px/1.45 -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 14px; font-weight: 600; margin-right: 6px; }
+  header .tag { color: var(--muted); font-size: 11px; }
+  select, button {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 4px; padding: 4px 8px; font-size: 12px; cursor: pointer;
+  }
+  .tfbtn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #stats { display: flex; gap: 14px; margin-left: auto; font-size: 12px; }
+  #stats b { font-weight: 600; }
+  .pos { color: var(--up); } .neg { color: var(--down); }
+  #chartwrap { position: relative; flex: 1 1 55%; min-height: 240px; }
+  #chart { position: absolute; inset: 0; }
+  #ohlc {
+    position: absolute; top: 8px; left: 8px; z-index: 11;
+    background: rgba(19,23,34,.75); border-radius: 4px;
+    padding: 3px 8px; font-size: 12px; pointer-events: none; white-space: nowrap;
+  }
+  #ohlc span { margin-left: 8px; }
+  #tradeinfo {
+    position: absolute; top: 36px; left: 8px; z-index: 10;
+    background: rgba(30,34,45,.92); border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px; font-size: 12px; display: none; min-width: 230px;
+  }
+  #tradeinfo table td { padding: 1px 6px 1px 0; }
+  #tradeinfo .sw { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+  #bottom {
+    flex: 1 1 45%; min-height: 180px; display: flex;
+    border-top: 1px solid var(--border); background: var(--panel);
+  }
+  #gridwrap { flex: 1; overflow: auto; }
+  table.grid { width: 100%; border-collapse: collapse; font-size: 12px; white-space: nowrap; }
+  table.grid th, table.grid td { padding: 4px 8px; text-align: right; }
+  table.grid th:nth-child(-n+6), table.grid td:nth-child(-n+6) { text-align: left; }
+  table.grid thead th {
+    position: sticky; top: 0; background: var(--panel); color: var(--muted);
+    border-bottom: 1px solid var(--border); cursor: pointer; user-select: none; z-index: 5;
+  }
+  table.grid thead th:hover { color: var(--text); }
+  table.grid tbody tr { cursor: pointer; }
+  table.grid tbody tr:hover { background: #262b38; }
+  table.grid tbody tr.sel { background: #1c3050; }
+  table.grid tbody tr:nth-child(even) { background: rgba(255,255,255,.015); }
+  table.grid tbody tr.sel:nth-child(even) { background: #1c3050; }
+  .dirL { color: var(--up); font-weight: 600; } .dirS { color: var(--down); font-weight: 600; }
+  footer {
+    padding: 4px 12px; font-size: 11px; color: var(--muted);
+    background: var(--panel); border-top: 1px solid var(--border);
+  }
+  #loading {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); z-index: 20; background: var(--bg); font-size: 13px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>MSS Trade Viewer</h1>
+  <span class="tag">Binance emtia perp · 5m çalışması · saatler UTC</span>
+  <select id="symsel" title="Sembol"></select>
+  <span>
+    <button class="tfbtn active" data-tf="5">5m</button><button class="tfbtn" data-tf="15">15m</button><button class="tfbtn" data-tf="30">30m</button><button class="tfbtn" data-tf="60">1h</button>
+  </span>
+  <select id="tagsel" title="Çıkış filtresi">
+    <option value="all">çıkış: hepsi</option>
+    <option value="sl">sl</option><option value="tp">tp</option><option value="eod">eod</option>
+  </select>
+  <select id="scopesel" title="Grid kapsamı">
+    <option value="sym">grid: seçili sembol</option>
+    <option value="all">grid: tüm semboller</option>
+  </select>
+  <div id="stats"></div>
+</header>
+<div id="chartwrap">
+  <div id="chart"></div>
+  <div id="ohlc"></div>
+  <div id="tradeinfo"></div>
+  <div id="loading">yükleniyor…</div>
+</div>
+<div id="bottom">
+  <div id="gridwrap"><table class="grid"><thead></thead><tbody></tbody></table></div>
+</div>
+<footer>
+  kaynak: research/data/mss_full_trades.jsonl + crypto_5m_full/ · trade'ler 5m durum makinesinden; 15m/30m/1h yalnız görünüm (işaretler kovaya yaslanır) ·
+  MFE/MAE = in-trade (bar h/l konvansiyonu), ns = stop'suz EOD'ye kadar
+</footer>
+<script src="lightweight-charts.standalone.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
