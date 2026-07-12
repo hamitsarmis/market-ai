@@ -4,7 +4,7 @@ import type { Signal, StrategyConfig } from "../api/client";
 import { useBinancePrices } from "../hooks/useBinancePrices";
 import { useSignals } from "../hooks/useSignals";
 import { useStrategy } from "../hooks/useStrategy";
-import { pct } from "../lib/format";
+import { dateTimeUTC, pct } from "../lib/format";
 import { DirectionBadge } from "./Badges";
 
 // TP/SL target PRICES for a trade the strategy covers (its event_type + confidence).
@@ -533,7 +533,7 @@ function OpenCard({ t, live }: { t: Trade; live: Live }) {
         </div>
       )}
       <div className="text-xs text-slate-500">
-        {new Date(t.entryTime).toLocaleString()} · held {heldLabel(t)}
+        {dateTimeUTC(t.entryTime)} · held {heldLabel(t)}
       </div>
       {t.title && (
         <div className="truncate text-xs text-slate-500" title={t.title}>
@@ -557,7 +557,7 @@ function TradeRow({ t, live, strategy, strategyView }: {
   return (
     <tr className="border-t border-slate-800 text-slate-300">
       <td className="whitespace-nowrap py-2 pr-4" title={t.title || undefined}>
-        {new Date(t.entryTime).toLocaleString()}
+        {dateTimeUTC(t.entryTime)}
       </td>
       <td className="py-2 pr-4 font-mono text-slate-200">{t.instrument}</td>
       <td className="py-2 pr-4 text-slate-400">{t.eventType}</td>

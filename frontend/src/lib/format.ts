@@ -21,9 +21,24 @@ export function mmss(totalSeconds: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+// All timestamps render in UTC (24h), matching the DB, the news sources'
+// snowflake times and every research artifact — browser-local rendering caused
+// a "12:14 PM vs 10:13 AM" confusion with no label saying which zone was which.
+// The header carries an "all times UTC" badge.
 export function shortTime(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? ""
-    : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    : d.toLocaleTimeString("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        timeZone: "UTC",
+      });
+}
+
+export function dateTimeUTC(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
 }

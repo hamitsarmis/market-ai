@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import type { BacktestRun } from "../api/client";
 import { useBacktestReport, useBacktestRuns } from "../hooks/useBacktest";
+import { dateTimeUTC } from "../lib/format";
 import { MetricsTable } from "./MetricsTable";
 import { ReturnChart } from "./ReturnChart";
 
@@ -22,8 +23,7 @@ function runDateRange(run: BacktestRun | undefined): string | null {
   const start = params?.["dataset_start"] as string | undefined;
   const end = params?.["dataset_end"] as string | undefined;
   if (!start || !end) return null;
-  const fmt = (s: string) => new Date(s).toLocaleString();
-  return `${fmt(start)} → ${fmt(end)}`;
+  return `${dateTimeUTC(start)} → ${dateTimeUTC(end)}`;
 }
 
 export function BacktestViewer() {
@@ -57,7 +57,7 @@ export function BacktestViewer() {
           >
             <div className="truncate text-xs text-slate-200">{r.dataset_ref}</div>
             <div className="font-mono text-[10px] text-slate-500">
-              {r.id.slice(0, 8)} · {new Date(r.created_at).toLocaleString()}
+              {r.id.slice(0, 8)} · {dateTimeUTC(r.created_at)}
             </div>
           </button>
         ))}
