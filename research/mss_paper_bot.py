@@ -53,7 +53,13 @@ def seen_keys() -> set:
     try:
         with open(LOG) as f:
             for ln in f:
-                r = json.loads(ln)
+                # A kill mid-append can leave one torn line; skipping it means the
+                # event gets re-logged complete next cycle (dedup downstream by key)
+                # instead of wedging every future cycle on a JSONDecodeError.
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
                 if "key" in r:
                     out.add((r["event"], r["key"]))
     except FileNotFoundError:

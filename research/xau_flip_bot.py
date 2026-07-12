@@ -21,7 +21,14 @@ extends a local 15m bar cache (window starts WARMUP_DAYS before ANCHOR so
 session levels and pivots are warm), drops bars not provably closed before the
 request was sent, replays run3 over the whole window, and appends only events
 the log has not seen (trade key = t_in, pos_open key = t_in). Kill/restart at
-any moment — the JSONL on the mounted volume is the only state.
+any moment — the JSONL on the mounted volume is the only state. Cache writes
+are atomic and both cache and log reads tolerate a torn tail (review findings:
+a kill mid-write must degrade to a refetch/re-log, never wedge the loop).
+
+Operational notes: run exactly ONE writer — never a host copy while the
+container runs (shared volume, no locking). Scope is trades with
+t_in >= ANCHOR by design: a position opened pre-anchor that closes post-anchor
+belongs to the backtest era, not this watch (none was open at anchor).
 
 Why this bot exists: the 15m XAU backtest cell (2025-12-11→2026-07-11) read
 gross +5.6bps / net −4.4bps on n=26 after ~55 looks at the same data. This is a
@@ -73,7 +80,13 @@ def seen_keys() -> set:
     try:
         with open(LOG) as f:
             for ln in f:
-                r = json.loads(ln)
+                # A kill mid-append can leave one torn line; skipping it means the
+                # event gets re-logged complete next cycle (dedup downstream by key)
+                # instead of wedging every future cycle on a JSONDecodeError.
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
                 if "key" in r:
                     out.add((r["event"], r["key"]))
     except FileNotFoundError:
@@ -84,7 +97,12 @@ def seen_keys() -> set:
 def fetch_bars(client: httpx.Client) -> list[list]:
     """Incremental 15m cache from START; a bar counts as final only if it closed
     before the request that could have returned it was sent."""
-    out = json.load(open(CACHE)) if os.path.exists(CACHE) else []
+    out = []
+    if os.path.exists(CACHE):
+        try:
+            out = json.load(open(CACHE))
+        except ValueError:
+            log("cache_corrupt", note="truncated cache dropped; refetching from START")
     s = out.pop()[0] if out else START           # refetch the last cached bar
     asof = 0.0
     while s < time.time() * 1000:
@@ -114,7 +132,10 @@ def fetch_bars(client: httpx.Client) -> list[list]:
     while asof and out and out[-1][0] + BAR_MS > asof:
         out.pop()
     os.makedirs(DATA, exist_ok=True)
-    json.dump(out, open(CACHE, "w"))
+    tmp = CACHE + ".tmp"
+    with open(tmp, "w") as f:                    # atomic: a kill mid-dump must not
+        json.dump(out, f)                        # leave truncated JSON behind
+    os.replace(tmp, CACHE)
     return out
 
 
