@@ -42,11 +42,15 @@ cont_inode=$("$DOCKER" compose exec -T backend stat -c '%i' "$CONT_CRED" 2>/dev/
 log "credential inode drift (host=$host_inode container=$cont_inode) — verifying auth"
 
 # Confirm it's actually broken before recreating (the inode can differ harmlessly
-# if the token was rotated to an identical-content file).
+# if the token was rotated to an identical-content file). Two known broken shapes:
+#   - '"api_error_status":401'   (expired token rejected by the API)
+#   - 'Not logged in'            (CLI refuses before even calling the API;
+#                                 api_error_status stays null — this one blinded
+#                                 the probe for 34h on 2026-07-10..12)
 if "$DOCKER" compose exec -T backend sh -lc \
         'unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN; echo "" | claude -p ping --model haiku --output-format json 2>&1' \
-        | grep -q '"api_error_status":401'; then
-    log "interpreter is 401 on the stale mount — force-recreating backend"
+        | grep -qE '"api_error_status":401|Not logged in'; then
+    log "interpreter auth broken on the stale mount — force-recreating backend"
     "$DOCKER" compose up -d --force-recreate --no-deps backend
     log "backend recreated; mount now resolves to host inode $host_inode"
 else
