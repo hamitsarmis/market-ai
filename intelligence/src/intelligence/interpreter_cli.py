@@ -38,6 +38,11 @@ _AUTH_MARKERS = (
     "failed to authenticate",
     "unauthorized",
     "authentication_error",
+    # CLI refuses before calling the API (stale mounted token after a host-side
+    # rotation); api_error_status stays null and the exit-1 stderr is empty, so
+    # nothing else classifies it. This shape starved the interpreter for 34h on
+    # 2026-07-10..12 without tripping the self-exit.
+    "not logged in",
 )
 
 
