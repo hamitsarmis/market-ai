@@ -57,19 +57,9 @@ BARS = "https://data.alpaca.markets/v2/stocks/bars"
 # S&P 100. Declared before measuring; chosen because the list exists independently of any
 # result in this repo, and because these names are liquid enough that capacity is not the
 # binding constraint. Not the names that "worked".
-SP100 = [
-    "AAPL", "ABBV", "ABT", "ACN", "ADBE", "AIG", "AMD", "AMGN", "AMT", "AMZN",
-    "AVGO", "AXP", "BA", "BAC", "BK", "BKNG", "BLK", "BMY", "BRK.B", "C",
-    "CAT", "CHTR", "CL", "CMCSA", "COF", "COP", "COST", "CRM", "CSCO", "CVS",
-    "CVX", "DE", "DHR", "DIS", "DOW", "DUK", "EMR", "EXC", "F", "FDX",
-    "GD", "GE", "GILD", "GM", "GOOG", "GOOGL", "GS", "HD", "HON", "IBM",
-    "INTC", "INTU", "JNJ", "JPM", "KHC", "KO", "LIN", "LLY", "LMT", "LOW",
-    "MA", "MCD", "MDLZ", "MDT", "MET", "META", "MMM", "MO", "MRK", "MS",
-    "MSFT", "NEE", "NFLX", "NKE", "NVDA", "ORCL", "PEP", "PFE", "PG", "PM",
-    "PYPL", "QCOM", "RTX", "SBUX", "SCHW", "SO", "SPG", "T", "TGT", "TMO",
-    "TMUS", "TSLA", "TXN", "UNH", "UNP", "UPS", "USB", "V", "VZ", "WFC",
-    "WMT", "XOM",
-]
+from sp100 import SP100  # noqa: F401,E402  (re-export: the roster moved to a
+#                          dependency-free module so the Dockerized gapfade bot
+#                          can import it without dragging in `intelligence`)
 
 # A rating CHANGE, downward, by a sell-side analyst.
 DOWNGRADE = re.compile(r"\b(downgrade[sd]?|cuts? rating|lowers? rating|turns? bearish)\b", re.I)
