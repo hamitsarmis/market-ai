@@ -169,8 +169,15 @@ def fetch_5m(c: httpx.Client, sym: str, days: int = 30) -> list[list]:
 
 
 def marks(bars: list[list]) -> dict:
-    """{date: {open, prev_close, p0950, exit}} in ET; only complete-enough sessions."""
-    day: dict = defaultdict(lambda: {"open": None, "p0950": None, "exit": None, "last": None})
+    """{date: {open, prev_close, p0950, exit, t_in, t_out, path}} in ET.
+
+    `path` carries every in-session bar's (high, low) so MFE/MAE can be computed at
+    log time. The first version logged neither the excursions nor the timestamps, and
+    both had to be reconstructed from klines afterwards — a shadow log that cannot
+    answer "how far did it go against us" is only doing half its job."""
+    day: dict = defaultdict(lambda: {"open": None, "p0950": None, "exit": None,
+                                     "last": None, "t_in": None, "t_out": None,
+                                     "path": []})
     for b in bars:
         dt = datetime.fromtimestamp(b[0] / 1000, timezone.utc).astimezone(ET)
         if dt.weekday() >= 5:
@@ -181,12 +188,16 @@ def marks(bars: list[list]) -> dict:
         e = day[d]
         if t == OPEN_T:
             e["open"] = b[1]                      # the 09:30 bar's OPEN
+            e["t_in"] = b[0]
         if t == VERIFY_T:
             e["p0950"] = b[1]
         if t == CLOSE_T:
             e["exit"] = b[1]                      # flatten fills at its open
+            e["t_out"] = b[0]
         if OPEN_T <= t < SESS_END:
             e["last"] = b[4]
+        if OPEN_T <= t < CLOSE_T:                 # the exit bar is EXCLUDED: the
+            e["path"].append((b[2], b[3]))        # position is flat from its open
     out, days = {}, sorted(day)
     for i, d in enumerate(days):
         if i == 0:
@@ -227,29 +238,71 @@ def slippage_bps(c: httpx.Client, sym: str) -> float | None:
     return None if s is None or b is None else round(s + b, 1)
 
 
-def true_count(ac: httpx.Client, day: str) -> int | None:
-    """The rule's own gapper count: how many of the FULL S&P 100 gapped >= +5% that
-    day. Alpaca's free SIP is 15 minutes late, which is exactly why the bot cannot
-    use this at 09:30 — but at 09:50 it is available, and it is the truth."""
-    d0 = (datetime.fromisoformat(day) - timedelta(days=6)).date().isoformat()
-    d1 = (datetime.fromisoformat(day) + timedelta(days=1)).date().isoformat()
-    try:
-        r = ac.get(f"{ALPACA}/v2/stocks/bars", timeout=60, params={
-            "symbols": ",".join(SP100), "timeframe": "1Day", "feed": "sip",
-            "limit": 10_000, "start": f"{d0}T00:00:00Z", "end": f"{d1}T00:00:00Z",
-            "adjustment": "all"})
+def _paged(ac: httpx.Client, params: dict) -> dict:
+    out: dict = defaultdict(list)
+    page = None
+    while True:
+        p = dict(params)
+        if page:
+            p["page_token"] = page
+        r = ac.get(f"{ALPACA}/v2/stocks/bars", timeout=90, params=p)
         if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:120]}")
+        j = r.json()
+        for sym, bars in (j.get("bars") or {}).items():
+            out[sym] += bars
+        page = j.get("next_page_token")
+        if not page:
+            return out
+
+
+def true_count(ac: httpx.Client, day: str) -> int | None:
+    """The rule's own gapper count: how many of the FULL S&P 100 gapped >= +5% today.
+
+    The first version asked for DAILY bars including today and got a 403 —
+    "subscription does not permit querying recent SIP data". Today's daily bar is
+    still forming, so on the free plan it is embargoed outright and the whole
+    verification layer silently returned None. (It fail-opened, so the one trade it
+    missed was logged unverified rather than wrongly aborted; it happened to be
+    valid — but a verification that never runs is not a verification.)
+
+    The fix is to never ask for a bar that is still forming:
+      prev close -> DAILY bars ending YESTERDAY (finished; not "recent")
+      today open -> the 09:30 ET ONE-MINUTE bar, which closed at 09:31 and is
+                    therefore outside the 15-minute embargo from 09:46 onward.
+    """
+    try:
+        d = datetime.fromisoformat(day).date()
+        d0 = (d - timedelta(days=8)).isoformat()
+        prev = {}
+        for sym, bars in _paged(ac, {
+                "symbols": ",".join(SP100), "timeframe": "1Day", "feed": "sip",
+                "limit": 10_000, "start": f"{d0}T00:00:00Z",
+                "end": f"{day}T00:00:00Z", "adjustment": "all"}).items():
+            rows = sorted((b["t"][:10], b["c"]) for b in bars)
+            if rows:
+                prev[sym] = rows[-1][1]
+
+        t0 = datetime.combine(d, OPEN_T, tzinfo=ET).astimezone(timezone.utc)
+        t1 = t0 + timedelta(minutes=2)
+        opens = {}
+        for sym, bars in _paged(ac, {
+                "symbols": ",".join(SP100), "timeframe": "1Min", "feed": "sip",
+                "limit": 10_000,
+                "start": t0.isoformat().replace("+00:00", "Z"),
+                "end": t1.isoformat().replace("+00:00", "Z")}).items():
+            for b in bars:
+                t = datetime.fromisoformat(b["t"].replace("Z", "+00:00")).astimezone(ET)
+                if t.time() == OPEN_T:
+                    opens[sym] = b["o"]
+
+        if len(prev) < 80 or len(opens) < 80:      # a partial roster is not a count
+            log("true_count_thin", day=day, prev=len(prev), opens=len(opens))
             return None
-        n = 0
-        for sym, bars in (r.json().get("bars") or {}).items():
-            rows = sorted((b["t"][:10], b["o"], b["c"]) for b in bars)
-            for i in range(1, len(rows)):
-                if rows[i][0] == day and rows[i - 1][2]:
-                    if rows[i][1] / rows[i - 1][2] - 1 >= GAP_MIN:
-                        n += 1
-        return n
+        return sum(1 for s in set(prev) & set(opens)
+                   if prev[s] and opens[s] / prev[s] - 1 >= GAP_MIN)
     except Exception as exc:
-        log("true_count_error", day=day, err=str(exc)[:100])
+        log("true_count_error", day=day, err=str(exc)[:140])
         return None
 
 
@@ -291,19 +344,39 @@ def cycle(c: httpx.Client, ac: httpx.Client, syms: list[str]) -> None:
 
             if ("trade", key) not in seen and v["exit"]:
                 tc = true_count(ac, d)
+                if tc is None and (datetime.now(timezone.utc).astimezone(ET).date()
+                                   - datetime.fromisoformat(d).date()).days < 2:
+                    # verification not in yet — do NOT freeze an unverified trade into
+                    # the log (the key would be deduped forever). Retry next cycle; if
+                    # it is still failing two days on, log it flagged rather than lose it.
+                    if ("verify_pending", key) not in seen:
+                        log("verify_pending", key=key, sym=s, date=d)
+                        seen.add(("verify_pending", key))   # once, not every 60s
+                    continue
                 aborted = tc is not None and tc > GAP_IDIO_MAX
                 e = v["open"]
                 ret_proxy = -(v["exit"] - e) / e
                 px_ab = v["p0950"] or v["exit"]
                 ret_ver = -(px_ab - e) / e if aborted else ret_proxy
+                # MFE/MAE of the SHORT over the bars actually held (exit bar excluded:
+                # the flatten fills at its open). Capped at nothing here — this exit is
+                # time-based, not a level, so no post-fill excursion can leak in.
+                mfe = mae = 0.0
+                for hi, lo in v["path"]:
+                    mfe = max(mfe, -(lo - e))     # a fall is favourable to a short
+                    mae = min(mae, -(hi - e))
                 log("trade", key=key, sym=s, date=d, dir=-1,
                     gap=round(100 * v["gap"], 2),
                     n_proxy=n_proxy, n_true=tc, aborted=aborted,
                     entry=e, exit=v["exit"], exit_0950=v["p0950"],
+                    t_in=v["t_in"], t_out=v["t_out"],
+                    hold_min=(int((v["t_out"] - v["t_in"]) / 60000)
+                              if v["t_in"] and v["t_out"] else None),
                     ret_proxy_bps=round(1e4 * ret_proxy, 1),
                     ret_verified_bps=round(1e4 * ret_ver, 1),
                     net_proxy_bps=round(1e4 * ret_proxy - FEE_BPS, 1),
                     net_verified_bps=round(1e4 * ret_ver - FEE_BPS, 1),
+                    mfe_bps=round(1e4 * mfe / e, 1), mae_bps=round(1e4 * mae / e, 1),
                     note="net = brut - 10bps fee; slipaj sinyal kaydinda ayri")
 
 
