@@ -129,6 +129,11 @@ def fetch_bars(client: httpx.Client, sym: str) -> list[list]:
         if not isinstance(k, list) or not k:
             break
         for b in k:
+            # final only if closed before THIS request was sent; the trailing
+            # asof-trim misses a bar that closes between two batches and would
+            # keep it as a snapshot — non-tail snapshots never self-repair
+            if b[0] + BAR_MS > t_req:
+                continue
             if not out or b[0] > out[-1][0]:
                 out.append([b[0], float(b[1]), float(b[2]), float(b[3]), float(b[4])])
         s = k[-1][0] + BAR_MS
@@ -144,8 +149,16 @@ def fetch_bars(client: httpx.Client, sym: str) -> list[list]:
 
 
 def mfe_mae(bars: list[list], tr: dict) -> tuple[float, float]:
-    """In-trade MFE/MAE in bps of entry (bot convention: full bar h/l; the exit
-    bar counts for tp exits, is excluded for flip/eod exits filled at its open)."""
+    """In-trade MFE/MAE in bps of entry — excursions the position could ACTUALLY
+    have realized.
+
+    Full bar h/l over the holding window; the exit bar counts for tp exits (the
+    fill happened inside it) and is excluded for flip/eod exits (filled at its
+    open). Crucially, the exit bar's wick BEYOND the exit level is not tradable
+    — the position is already flat there — so the favorable side is capped at the
+    fill on a tp exit and the adverse side at the fill on an sl exit. Without the
+    cap a 9.2bps TP whose exit bar ran on to 13.5bps reports MFE 13.5: money that
+    was never on the table."""
     d, e = tr["dir"], tr["entry"]
     last = tr["i_out"] if tr["tag"] == "tp" else tr["i_out"] - 1
     mfe = mae = 0.0
@@ -153,6 +166,11 @@ def mfe_mae(bars: list[list], tr: dict) -> tuple[float, float]:
         h, l = bars[k][2], bars[k][3]
         mfe = max(mfe, d * ((h if d > 0 else l) - e))
         mae = min(mae, d * ((l if d > 0 else h) - e))
+    realized = d * (tr["exit"] - e)
+    if tr["tag"] == "tp":
+        mfe = min(mfe, realized)
+    elif tr["tag"] == "sl":
+        mae = max(mae, realized)
     return round(1e4 * mfe / e, 1), round(1e4 * mae / e, 1)
 
 

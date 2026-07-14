@@ -139,11 +139,20 @@ def replay(bars: list[list]) -> tuple[list[dict], list[dict]]:
 
         def close_pos(px, tag):
             nonlocal pos
-            d = pos["dir"]
+            d, e, R = pos["dir"], pos["entry"], pos["R"]
+            mfe, mae = pos["mfe"], pos["mae"]
+            # the exit bar's wick beyond the fill is not tradable — flat there.
+            # Cap the favorable side at a tp fill, the adverse side at an sl fill.
+            if R > 0:
+                realized = d * (px - e) / R
+                if tag == "tp":
+                    mfe = min(mfe, realized)
+                elif tag == "sl":
+                    mae = max(mae, realized)
             trades.append({"key": pos["key"], "tag": tag,
-                           "entry": pos["entry"], "exit": px,
-                           "ret_bps": round(1e4 * d * (px - pos["entry"]) / pos["entry"], 1),
-                           "mfe_R": round(pos["mfe"], 2), "mae_R": round(pos["mae"], 2),
+                           "entry": e, "exit": px,
+                           "ret_bps": round(1e4 * d * (px - e) / e, 1),
+                           "mfe_R": round(mfe, 2), "mae_R": round(mae, 2),
                            "t_in": pos["t_in"], "t_out": ms})
             pos = None
 

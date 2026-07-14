@@ -88,6 +88,12 @@ def fetch_all(client: httpx.Client, sym: str) -> list[list]:
         if not isinstance(k, list) or not k:
             break
         for b in k:
+            # final only if closed before THIS request was sent; the trailing
+            # asof-trim below misses a bar that closes between two batches
+            # (the next batch no longer returns it, so it would survive as a
+            # snapshot and — being non-tail — never get repaired incrementally)
+            if b[0] + 300_000 > t_req:
+                continue
             if not out or b[0] > out[-1][0]:
                 out.append([b[0], float(b[1]), float(b[2]), float(b[3]), float(b[4])])
         s = k[-1][0] + 300_000
@@ -249,6 +255,15 @@ def run_full(sym: str, bars: list[list]) -> list[dict]:
             bh, bl = bars[k][2], bars[k][3]
             mfe = max(mfe, d * ((bh if d > 0 else bl) - e))
             mae = min(mae, d * ((bl if d > 0 else bh) - e))
+        # the exit bar's wick beyond the fill is NOT tradable — the position is
+        # already flat there. Cap the favorable side at a tp fill and the adverse
+        # side at an sl fill, else a 9.2bps TP whose exit bar ran on to 13.5bps
+        # reports MFE 13.5: an excursion the trade could never have taken.
+        realized = d * (tr["exit"] - e)
+        if tr["tag"] == "tp":
+            mfe = min(mfe, realized)
+        elif tr["tag"] == "sl":
+            mae = max(mae, realized)
         tr["mfe_bps"] = round(1e4 * mfe / e, 1)
         tr["mae_bps"] = round(1e4 * mae / e, 1)
         tr["mfe_R"] = round(mfe / R, 2) if R > 0 else None
