@@ -206,6 +206,12 @@ def main() -> int:
     full = run_window(c, dd, FULL_START, FULL_END, "tam 2y")
     binw = run_window(c, dd, BIN_START, BIN_END, "binance penceresi")
 
+    # the hypothesis the live bot is testing — dumped so trade_report can show it
+    out = os.path.join(CACHE, "..", "gapfade_sp100_trades.jsonl")
+    with open(os.path.abspath(out), "w") as f:
+        for t in full:
+            f.write(json.dumps(t) + "\n")
+
     print("=" * 92)
     print("IDIO GAP FADE — S&P 100, GERCEK HISSE (Alpaca SIP)")
     print(f"kural: acilis >= +{100*GAP_MIN:.0f}% VE gun icinde <= {GAP_IDIO_MAX} gapper -> short, 15:55 kapat")
